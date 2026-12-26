@@ -49,3 +49,17 @@ test {
 }
 
 jar { from('LICENSE') { rename { "${it}_burrow" } } }
+
+// Puts the finished jar where the mod's updater looks for it. Commit the dist folder to publish it.
+tasks.register('publishJar') {
+	dependsOn 'build'
+	def built = tasks.named('jar').flatMap { it.archiveFile }, dist = file('dist'), v = project.version.toString(), line = "mc${minecraft_version}"
+	doLast {
+		def from = built.get().asFile
+		dist.mkdirs()
+		dist.listFiles().findAll { it.name.startsWith('burrow-') && it.name.endsWith("+${line}.jar") }.each { it.delete() }
+		new File(dist, from.name).bytes = from.bytes
+		def sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance('SHA-256').digest(from.bytes))
+		new File(dist, "${line}.json").text = """{ "version": "${v}", "sha256": "${sha}" }\n"""
+	}
+}

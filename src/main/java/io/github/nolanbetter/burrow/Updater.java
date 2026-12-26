@@ -14,12 +14,13 @@ import net.minecraft.network.chat.Component;
 
 /** Looks for a new version in the background and tells the player when one is ready. */
 public final class Updater {
-    private static final URI RELEASES = URI.create("https://api.github.com/repos/NolanBetter/Lidar-Minecraft-mod/releases?per_page=30");
+    /** The dist folder of the default branch, whatever that branch is called. */
+    private static final URI PUBLISHED = URI.create("https://raw.githubusercontent.com/NolanBetter/Lidar-Minecraft-mod/HEAD/dist/");
 
     private static final ModContainer SELF = FabricLoader.getInstance().getModContainer("burrow").orElseThrow();
     private static final String VERSION = SELF.getMetadata().getVersion().getFriendlyString();
     /** Null when not started from a jar, such as while developing. */
-    private static final Updates UPDATES = jar() == null ? null : new Updates(RELEASES, jar(), VERSION);
+    private static final Updates UPDATES = jar() == null ? null : new Updates(PUBLISHED, jar(), VERSION);
 
     private static volatile String status = "";
     private static volatile boolean busy, ready;

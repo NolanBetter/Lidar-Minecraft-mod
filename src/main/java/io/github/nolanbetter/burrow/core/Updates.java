@@ -1,7 +1,5 @@
 package io.github.nolanbetter.burrow.core;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
@@ -30,36 +28,37 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * Puts newer versions from GitHub releases into the mods folder. The new jar goes next to the old one, because Windows
- * won't let go of a jar that is in use. Fabric loads the newest of the two, and {@link #tidy} then removes the older one.
+ * Puts newer versions from a folder on GitHub into the mods folder. That folder has one small file per Minecraft version,
+ * such as mc26.3.json, which names the newest jar for it. The new jar goes next to the old one, because
+ * Windows won't let go of a jar that is in use. Fabric loads the newest of the two, and {@link #tidy} then removes the older one.
  */
 public final class Updates {
     private static final String ID = "burrow";
     private static final int MAX_BYTES = 32 << 20;
     private static final Pattern VERSION = Pattern.compile("(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})\\+(mc[\\w.]+)");
 
-    private final URI releases;
+    private final URI folder;
     private final Path jar;
     private final String version;
 
     /**
-     * @param releases the list of releases in GitHub's format
+     * @param folder where the published jars are, ending in a slash
      * @param jar the jar that is running
      * @param version its version, such as 1.2.0+mc26.3
      */
-    public Updates(URI releases, Path jar, String version) {
-        this.releases = releases;
+    public Updates(URI folder, Path jar, String version) {
+        this.folder = folder;
         this.jar = jar;
         this.version = version;
     }
 
-    private record Asset(String version, URI url, long size, String sha256) {}
+    private record Asset(String version, String sha256) {}
 
     /** @return the version that will load on the next start, or null if this is the newest one */
     public String fetch() throws IOException, InterruptedException {
         try (HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(Duration.ofSeconds(15)).build()) {
-            Asset a = newest(list(http));
-            if (a == null) return null;
+            Asset a = newest(http);
+            if (!newer(a.version, version)) return null;
             Path to = jar.resolveSibling(ID + "-" + a.version + ".jar");
             if (a.version.equals(versionOf(to))) return a.version;
             // Fabric only looks at files ending in .jar, so a half finished download is never loaded.
@@ -77,49 +76,29 @@ public final class Updates {
 
     private static HttpRequest.Builder get(URI url) { return HttpRequest.newBuilder(url).header("User-Agent", "Burrow").timeout(Duration.ofMinutes(2)); }
 
-    private JsonArray list(HttpClient http) throws IOException, InterruptedException {
-        HttpResponse<InputStream> r = http.send(get(releases).header("Accept", "application/vnd.github+json").build(), HttpResponse.BodyHandlers.ofInputStream());
+    private Asset newest(HttpClient http) throws IOException, InterruptedException {
+        URI list = folder.resolve(version.substring(version.indexOf('+') + 1) + ".json");
+        HttpResponse<InputStream> r = http.send(get(list).build(), HttpResponse.BodyHandlers.ofInputStream());
         try (InputStream in = r.body()) {
             if (r.statusCode() != 200) throw new IOException("GitHub answered " + r.statusCode());
-            return JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonArray();
+            JsonObject o = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
+            Asset a = new Asset(o.get("version").getAsString(), o.get("sha256").getAsString());
+            // The version ends up in a file name, so it has to look like one.
+            if (!VERSION.matcher(a.version).matches()) throw new IOException("Unknown version " + a.version);
+            return a;
         } catch (RuntimeException e) {
             throw new IOException("GitHub sent something unexpected", e);
         }
-    }
-
-    private Asset newest(JsonArray list) throws IOException {
-        Asset best = null;
-        try {
-            for (JsonElement e : list) {
-                JsonObject release = e.getAsJsonObject();
-                if (release.get("draft").getAsBoolean() || release.get("prerelease").getAsBoolean()) continue;
-                for (JsonElement f : release.getAsJsonArray("assets")) {
-                    JsonObject o = f.getAsJsonObject();
-                    String name = o.get("name").getAsString();
-                    if (!name.startsWith(ID + "-") || !name.endsWith(".jar")) continue;
-                    String v = name.substring(ID.length() + 1, name.length() - 4);
-                    if (!newer(v, best == null ? version : best.version)) continue;
-                    String digest = o.has("digest") && !o.get("digest").isJsonNull() ? o.get("digest").getAsString() : "";
-                    if (!digest.startsWith("sha256:")) throw new IOException("GitHub gave no checksum for " + name);
-                    best = new Asset(v, URI.create(o.get("browser_download_url").getAsString()), o.get("size").getAsLong(), digest.substring(7));
-                }
-            }
-        } catch (RuntimeException e) {
-            throw new IOException("GitHub sent something unexpected", e);
-        }
-        return best;
     }
 
     private void download(HttpClient http, Asset a, Path to) throws IOException, InterruptedException {
-        if (!releases.getScheme().equals(a.url.getScheme())) throw new IOException("Unsafe download address");
-        if (a.size > MAX_BYTES) throw new IOException("The download is too big");
         MessageDigest sha;
         try {
             sha = MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
             throw new IOException(e);
         }
-        HttpResponse<InputStream> r = http.send(get(a.url).build(), HttpResponse.BodyHandlers.ofInputStream());
+        HttpResponse<InputStream> r = http.send(get(folder.resolve(ID + "-" + a.version.replace("+", "%2B") + ".jar")).build(), HttpResponse.BodyHandlers.ofInputStream());
         try (InputStream in = new DigestInputStream(r.body(), sha)) {
             if (r.statusCode() != 200) throw new IOException("GitHub answered " + r.statusCode());
             Files.write(to, in.readNBytes(MAX_BYTES));

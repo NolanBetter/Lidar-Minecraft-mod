@@ -18,7 +18,7 @@ A mining, travel and building bot for Minecraft **26.3** (Fabric). It works like
 ## Install
 
 1. Install [Fabric Loader](https://fabricmc.net/use/installer/) 0.20.1 or newer for Minecraft 26.3.
-2. Put the jar from the [latest release](https://github.com/NolanBetter/Lidar-Minecraft-mod/releases/latest) and [Fabric API](https://modrinth.com/mod/fabric-api) for 26.3 in your `mods` folder.
+2. Put the jar from the [dist folder](dist) and [Fabric API](https://modrinth.com/mod/fabric-api) for 26.3 in your `mods` folder.
 
 Only you need the mod. The server and your friends don't.
 
@@ -26,7 +26,7 @@ If you still have the *Respawn Anchor Help* jar, delete it. Burrow keeps its own
 
 ## Updates
 
-When the game starts, Burrow looks for a newer release here on GitHub and downloads it into your `mods` folder. It loads the next time you start the game, and the old jar is removed then. Turn it off or check by hand on the *Updates* page.
+When the game starts, Burrow looks for a newer version in the [dist folder](dist) here on GitHub and downloads it into your `mods` folder. It loads the next time you start the game, and the old jar is removed then. Turn it off or check by hand on the *Updates* page.
 
 It only gets versions for the Minecraft version you play. After moving to a new Minecraft version, download the jar once by hand.
 
@@ -63,6 +63,6 @@ Needs Java 25.
 
 `BURROW_TESTS=mine,lava` runs only those scenes. `BURROW_WILD=<seed>` leaves it mining alone in a normal world on hard.
 
-To publish a version, raise `mod_version` in `gradle.properties` and push a tag with the same number, such as `v1.2.0`. GitHub builds the jar and everyone's game picks it up.
+To publish a version, raise `mod_version` in `gradle.properties`, run `./gradlew publishJar` and commit. Once that is on the default branch, everyone's game picks it up.
 
 The code is in three layers: `core` finds paths and knows nothing about Minecraft, `bot` plays the game, `ui` is the menu and everything drawn on screen. `pvp` is the hotbar help and works without the bot.

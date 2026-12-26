@@ -1,0 +1,51 @@
+# Burrow
+
+A mining, travel and building bot for Minecraft **26.3** (Fabric). It works like Baritone, but you run it from a menu instead of typing commands.
+
+- **Mine**: tick the ores you want. It works out which one is quickest to reach, digs there, takes the whole vein, picks up the drops and moves on. With nothing in range it digs a branch mine at the best height.
+- **Go to**: type coordinates or pick a saved place. It walks, jumps, swims, digs, bridges and pillars.
+- **Build**: walls, rooms, towers, domes, stairs and more from blocks in your inventory, or schematics (`.schem`, `.litematic`, `.nbt`).
+- **Stay alive**: keeps away from lava, long drops and mobs, fights what gets too close, uses a shield, eats, heals, and as a last resort leaves the world before you die.
+- **See the plan**: the route, the blocks it will dig (red) or place (blue), the ores and the mobs it is avoiding are drawn in the world.
+
+## Install
+
+1. Install [Fabric Loader](https://fabricmc.net/use/installer/) 0.20.1 or newer for Minecraft 26.3.
+2. Put `burrow-1.0.0+mc26.3.jar` and [Fabric API](https://modrinth.com/mod/fabric-api) for 26.3 in your `mods` folder.
+
+Only you need the mod. The server and your friends don't.
+
+## Keys
+
+| Key | Does |
+|---|---|
+| **B** | Open the menu |
+| **N** | Start mining, pause, continue. While placing a build: confirm |
+| **J** | Stop. While placing a build: cancel |
+
+Change them under Options, Controls. Pressing a movement key also pauses the bot, so you can always take over.
+
+## Good to know
+
+- Bring a pickaxe, food, a sword, a stack of cobblestone, torches and a shield. It works without them, but slower and less safely.
+- Save a place named `Home` and set *When inventory is full* to *Go home* to have it walk back by itself.
+- It won't dig through planks, glass, bricks and other blocks people build with. Turn that off under *Movement*.
+- Right-click any setting to put it back to normal.
+- Schematics go in the `schematics` folder inside your Minecraft folder. The Build page has a button that opens it.
+- Settings are saved in `config/burrow.json`.
+- It lowers the risk of dying a lot, but it can't remove it. Lag, a creeper from behind or another player can still get you.
+- Only use it where everyone is fine with it. Most public servers ban this kind of mod.
+
+## Build it yourself
+
+Needs Java 25.
+
+```
+./gradlew build                 # makes build/libs/burrow-<version>.jar and runs the path finding tests
+./gradlew runClient             # starts the game with the mod
+./gradlew runClientGameTest     # plays test scenes in a real game: mining, lava, mobs, building, the menu
+```
+
+`BURROW_TESTS=mine,lava` runs only those scenes. `BURROW_WILD=<seed>` leaves it mining alone in a normal world on hard.
+
+The code is in three layers: `core` finds paths and knows nothing about Minecraft, `bot` plays the game, `ui` is the menu and everything drawn on screen.

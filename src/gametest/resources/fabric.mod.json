@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "burrow-gametest",
+  "version": "1.0.0",
+  "name": "Burrow in-game tests",
+  "environment": "client",
+  "entrypoints": {
+    "fabric-client-gametest": ["io.github.nolanbetter.burrow.gametest.InGameTest"]
+  },
+  "mixins": ["burrow-gametest.mixins.json"],
+  "depends": { "burrow": "*", "fabric-api": "*" }
+}

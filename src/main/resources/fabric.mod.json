@@ -1,0 +1,19 @@
+{
+	"schemaVersion": 1,
+	"id": "burrow",
+	"version": "${version}",
+	"name": "Burrow",
+	"description": "Mines, travels and builds for you, and keeps you alive while it does.",
+	"authors": ["NolanBetter"],
+	"license": "MIT",
+	"icon": "assets/burrow/icon.png",
+	"environment": "client",
+	"entrypoints": { "client": ["io.github.nolanbetter.burrow.Burrow"] },
+	"mixins": ["burrow.mixins.json"],
+	"depends": {
+		"fabricloader": ">=${loader}",
+		"minecraft": "~${minecraft}",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

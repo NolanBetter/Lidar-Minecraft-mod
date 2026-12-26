@@ -44,8 +44,6 @@ public final class BuildJob implements Job {
     private final Map<Long, BlockState> cells;
     private final LongOpenHashSet plan = new LongOpenHashSet();
     private final Long2LongOpenHashMap banned = new Long2LongOpenHashMap();
-    /** Some support blocks couldn't be reached just now and will be tried again. */
-    private boolean postponed;
     private final Map<Item, Integer> missing = new HashMap<>();
     /** How often no way was found to give a block its exact direction. */
     private final Long2IntOpenHashMap misses = new Long2IntOpenHashMap();
@@ -88,7 +86,7 @@ public final class BuildJob implements Job {
             current = null;
             survey(bot);
         }
-        if (cleanUntil >= 0 && current == null && (tasks.isEmpty() && !postponed || bot.level().getGameTime() > cleanUntil)) {
+        if (cleanUntil >= 0 && current == null && (tasks.isEmpty() || bot.level().getGameTime() > cleanUntil)) {
             bot.finish("Finished " + print.name());
             return;
         }
@@ -171,20 +169,19 @@ public final class BuildJob implements Job {
     private List<Task> scaffolding(Bot bot, LiveWorld w, long now) {
         List<Task> out = new ArrayList<>();
         int top = Integer.MIN_VALUE;
-        postponed = false;
         for (long p : bot.scaffold) {
             BlockState is = w.state(Pos.x(p), Pos.y(p), Pos.z(p));
-            if (cells.containsKey(p) || is == null || !Loadout.BRIDGE.contains(is.getBlock().asItem())) continue;
-            if (banned.get(p) > now) {
-                postponed = true;
-                continue;
-            }
-            if (Pos.y(p) < top) continue;
+            if (cells.containsKey(p) || is == null || !support(is) || banned.get(p) > now || Pos.y(p) < top) continue;
             if (Pos.y(p) > top) out.clear();
             top = Pos.y(p);
             out.add(new Task(p, Blocks.AIR.defaultBlockState(), true));
         }
         return out;
+    }
+
+    /** Grass and mycelium spread onto dirt, so a support block can look different by now. */
+    private static boolean support(BlockState s) {
+        return Loadout.BRIDGE.contains(s.getBlock().asItem()) || s.is(Blocks.GRASS_BLOCK) || s.is(Blocks.MYCELIUM);
     }
 
     private boolean fine(long p, BlockState want, BlockState is) { return Blueprint.satisfied(want, is, print.exact() && !loose.contains(p)); }
@@ -315,8 +312,6 @@ public final class BuildJob implements Job {
                 var most = missing.entrySet().stream().max(Map.Entry.comparingByValue()).orElseThrow();
                 status = "Need " + most.getValue() + " more " + new ItemStack(most.getKey()).getHoverName().getString();
                 bot.nav.stop();
-            } else if (postponed) {
-                status = "Taking down scaffolding";
             } else if (++idle > 400) {
                 bot.finish("Finished what could be reached");
             }

@@ -416,7 +416,9 @@ public final class Guardian {
         boolean hungry = level <= settings.eatAt.num() || p.getHealth() < p.getMaxHealth() - 4 && level < 18;
         if (level >= 20) eating = false;
         if (!emergency && !hungry && !eating) return false;
-        if (!emergency && !hostiles.isEmpty() && hostiles.getFirst().distanceTo(p) < 7 && sees(hostiles.getFirst())) return false;
+        // A meal takes long enough for a mob to walk up. If it can wait, don't start one that will be interrupted.
+        boolean canWait = level > 6 && p.getHealth() >= p.getMaxHealth() - 4 && !p.isUsingItem();
+        if (!emergency && !hostiles.isEmpty() && hostiles.getFirst().distanceTo(p) < (canWait ? 14 : 7) && sees(hostiles.getFirst())) return false;
         return eatNow(p, food(emergency));
     }
 

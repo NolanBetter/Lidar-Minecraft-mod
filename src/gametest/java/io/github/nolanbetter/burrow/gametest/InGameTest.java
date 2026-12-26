@@ -267,7 +267,7 @@ public final class InGameTest implements FabricClientGameTest {
     private void eatAfterBlocking() {
         gear();
         command("effect give @a hunger 6 200 true");
-        game.waitFor(mc -> mc.player.getFoodData().getFoodLevel() <= 15, 400);
+        game.waitFor(mc -> mc.player.getFoodData().getFoodLevel() <= 14, 400);
         command("effect clear @a");
         command("time set midnight");
         summon("creeper", 6, G, 0);
@@ -296,7 +296,7 @@ public final class InGameTest implements FabricClientGameTest {
         begin(new BuildJob(print, new BlockPos(4, G, 0), Direction.EAST));
         game.waitTicks(120);
         game.takeScreenshot("building");
-        until(4000);
+        until(1500); // a support block may end up walled in, and that must not hold it up
         game.takeScreenshot("built");
         int missing = missing(print, new BlockPos(4, G, 0), Direction.EAST);
         check(missing == 0, missing + " blocks missing of " + print.cells().size());
@@ -334,7 +334,9 @@ public final class InGameTest implements FabricClientGameTest {
         });
         for (String i : List.of("cobblestone 64", "oak_log 32", "oak_stairs 32", "iron_pickaxe", "iron_axe", "oak_door 2", "stone_slab 16", "glass 8", "torch 8", "ladder 4", "dirt 32")) command("give @a " + i);
         BlockPos at = new BlockPos(5, G, 0);
+        command("gamerule random_tick_speed 300"); // grass spreads onto dirt the bot stands on, and it has to clean that up too
         run(new BuildJob(print, at, Direction.EAST), 4000);
+        command("gamerule random_tick_speed 3");
         game.takeScreenshot("hut");
         String wrong = game.computeOnClient(mc -> {
             StringBuilder out = new StringBuilder();
@@ -345,13 +347,13 @@ public final class InGameTest implements FabricClientGameTest {
             return out.toString();
         });
         check(wrong.isEmpty(), wrong);
-        int left = game.computeOnClient(mc -> {
-            int n = 0;
+        String left = game.computeOnClient(mc -> {
+            StringBuilder out = new StringBuilder();
             for (BlockPos p : BlockPos.betweenClosed(-6, G, -10, 20, G + 9, 10))
-                if (!mc.level.getBlockState(p).isAir() && !print.at(at, Direction.EAST).containsKey(p.asLong())) n++;
-            return n;
+                if (!mc.level.getBlockState(p).isAir() && !print.at(at, Direction.EAST).containsKey(p.asLong())) out.append(p.toShortString()).append(' ').append(mc.level.getBlockState(p)).append("; ");
+            return out.toString();
         });
-        check(left == 0, left + " support blocks left standing");
+        check(left.isEmpty(), "support blocks left standing: " + left);
         unhurt();
     }
 

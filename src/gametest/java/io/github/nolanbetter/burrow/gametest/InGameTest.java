@@ -1,5 +1,7 @@
 package io.github.nolanbetter.burrow.gametest;
 
+import com.mojang.authlib.GameProfile;
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.nolanbetter.burrow.Burrow;
 import io.github.nolanbetter.burrow.bot.Blueprint;
 import io.github.nolanbetter.burrow.bot.Bot;
@@ -14,12 +16,16 @@ import io.github.nolanbetter.burrow.core.Settings.Threats;
 import io.github.nolanbetter.burrow.core.Settings;
 import io.github.nolanbetter.burrow.core.Shapes;
 import io.github.nolanbetter.burrow.ui.BurrowScreen;
+import io.github.nolanbetter.burrow.ui.Preview;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerConnection;
@@ -29,11 +35,13 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContex
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.RespawnAnchorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
@@ -76,9 +84,13 @@ public final class InGameTest implements FabricClientGameTest {
         scenes.put("room", this::room);
         scenes.put("stairs", this::stairs);
         scenes.put("schematic", this::schematic);
+        scenes.put("litematica", this::litematica);
+        scenes.put("big", this::big);
         scenes.put("full", this::full);
         scenes.put("water", this::water);
         scenes.put("keys", this::keys);
+        scenes.put("clicks", this::clicks);
+        scenes.put("pvp", this::pvp);
         scenes.put("menu", this::menu);
         scenes.put("leave", this::leave); // last, because it ends the connection
         String seed = System.getenv("BURROW_WILD");
@@ -116,7 +128,10 @@ public final class InGameTest implements FabricClientGameTest {
                 scenes.get(name).play();
                 results.put(name, "ok, " + (System.currentTimeMillis() - t) / 1000 + " s, lowest health " + lowest);
             } catch (AssertionError e) {
-                if (!name.equals("leave")) game.takeScreenshot("failed-" + name);
+                if (!name.equals("leave")) {
+                    game.takeScreenshot("failed-" + name);
+                    game.setScreen(() -> null);
+                }
                 results.put(name, "FAILED: " + e.getMessage());
             }
             System.out.println("SCENE " + name + " " + results.get(name));
@@ -308,7 +323,7 @@ public final class InGameTest implements FabricClientGameTest {
                 SchematicFiles.write(hut, dir);
                 Blueprint first = null;
                 for (String f : List.of("hut.nbt", "hut.schem", "hut.litematic")) {
-                    Blueprint b = Schematics.load(dir.resolve(f));
+                    Blueprint b = Schematics.load(dir.resolve(f)).blueprint();
                     check(b.cells().equals(hut), f + " reads back differently: " + b.cells().size() + " of " + hut.size() + " blocks");
                     if (first == null) first = b;
                 }
@@ -364,6 +379,67 @@ public final class InGameTest implements FabricClientGameTest {
         return m;
     }
 
+    /** A file from another program that writes the real format, saved for Minecraft 1.20.1. */
+    private void litematica() {
+        Blueprint b = game.computeOnClient(mc -> {
+            try (InputStream in = InGameTest.class.getResourceAsStream("/schematics/cabin.litematic")) {
+                Path file = Burrow.schematics().resolve("cabin.litematic");
+                Files.createDirectories(file.getParent());
+                Files.copy(in, file, StandardCopyOption.REPLACE_EXISTING);
+                Schematics.Loaded l = Schematics.load(file);
+                check(l.unknown().isEmpty(), "unknown: " + l.unknown());
+                return l.blueprint();
+            } catch (IOException e) {
+                throw new AssertionError(e.getMessage(), e);
+            }
+        });
+        check(b.cells().size() == 25 + 25 + 32 + 1 + 3, "blocks: " + b.cells().size());
+        check(b.cells().get(Pos.pack(0, 1, 0)) == Blocks.OAK_LOG.defaultBlockState(), "log is " + b.cells().get(Pos.pack(0, 1, 0)));
+        check(b.cells().get(Pos.pack(2, 1, 0)).getValue(BlockStateProperties.HORIZONTAL_FACING) == Direction.NORTH, "the stairs lost their direction");
+        check(b.cells().get(Pos.pack(2, 2, 2)).is(Blocks.IRON_CHAIN), "renamed chain is " + b.cells().get(Pos.pack(2, 2, 2)));
+        check(b.cells().get(Pos.pack(7, 1, 2)).is(Blocks.SHORT_GRASS), "renamed grass is " + b.cells().get(Pos.pack(7, 1, 2)));
+        check(b.cells().get(Pos.pack(8, 0, 3)).is(Blocks.GRASS_BLOCK), "the second part is in the wrong place");
+    }
+
+    /** A schematic of 100,000 blocks may not make the game stutter. */
+    private void big() {
+        Map<Long, BlockState> cells = new LinkedHashMap<>();
+        for (int y = 0; y < 40; y++) for (int z = 0; z < 50; z++) for (int x = 0; x < 50; x++) cells.put(Pos.pack(x, y, z), Blocks.STONE_BRICKS.defaultBlockState());
+        Blueprint print = new Blueprint("Castle", cells, true, 50);
+        give("stone_bricks", 64);
+        game.runOnClient(mc -> Burrow.preview(new Preview(print, 0)));
+        double[] worst = new double[3];
+        for (int i = 0; i < 40; i++) {
+            game.getInput().lookAt(-90 + i % 20 * 2, 20);
+            game.waitTick();
+            game.runOnClient(mc -> {
+                Preview fresh = new Preview(print, 0);
+                long t = System.nanoTime();
+                fresh.tick(mc);
+                worst[0] = Math.max(worst[0], (System.nanoTime() - t) / 1e6);
+                worst[2] += mc.getFrameTimeNs() / 1e6 / 40;
+            });
+        }
+        game.takeScreenshot("big-preview");
+        BuildJob job = game.computeOnClient(mc -> Burrow.preview().confirm());
+        game.runOnClient(mc -> Burrow.preview(null));
+        begin(job);
+        for (int i = 0; i < 300; i++) {
+            game.waitTick();
+            game.runOnClient(mc -> {
+                long t = System.nanoTime();
+                Burrow.bot().tick();
+                worst[1] = Math.max(worst[1], (System.nanoTime() - t) / 1e6);
+            });
+        }
+        game.takeScreenshot("big-build");
+        int placed = 64 - count(Items.STONE_BRICKS);
+        game.runOnClient(mc -> Burrow.bot().stop("Stopped"));
+        System.out.printf("  big: preview tick %.1f ms, bot tick %.1f ms at worst, frame %.1f ms, %d placed%n", worst[0], worst[1], worst[2], placed);
+        check(placed > 10, "placed only " + placed);
+        check(worst[0] < 15 && worst[1] < 40, "too slow");
+    }
+
     private void full() {
         rock();
         ore(9, G + 1, 0, "diamond_ore");
@@ -417,6 +493,137 @@ public final class InGameTest implements FabricClientGameTest {
         check(game.computeOnClient(mc -> mc.player.getX()) < z - 0.3, "the player has no control after stopping");
     }
 
+    /** The helpers that used to be a mod of their own. */
+    private void pvp() {
+        command("item replace entity @a hotbar.0 with respawn_anchor 4");
+        command("item replace entity @a hotbar.1 with glowstone 4");
+        command("item replace entity @a hotbar.2 with diamond_sword");
+        command("item replace entity @a hotbar.3 with cooked_beef 4");
+        command("item replace entity @a hotbar.4 with totem_of_undying");
+        command("item replace entity @a hotbar.5 with end_crystal");
+        command("item replace entity @a hotbar.6 with shield");
+        command("item replace entity @a weapon.offhand with totem_of_undying");
+        game.waitTicks(5);
+
+        hold(0);
+        game.getInput().lookAt(new BlockPos(2, G - 1, 0));
+        game.waitTicks(2);
+        game.getInput().holdKeyFor(o -> o.keyUse, 2);
+        game.waitTicks(5);
+        check(held() == 1, "slot after placing an anchor: " + held());
+        game.getInput().holdKeyFor(o -> o.keyUse, 2);
+        game.waitTicks(5);
+        check(held() == 0, "slot after charging it: " + held());
+        server.runOnServer(s -> check(s.overworld().getBlockState(new BlockPos(2, G, 0)).getValue(RespawnAnchorBlock.CHARGE) == 1, "the anchor has no charge"));
+        fill(2, G, 0, 2, G, 0, "air");
+
+        hold(5);
+        game.runOnClient(mc -> {
+            mc.gameMode.attack(mc.player, friend(mc));
+            check(mc.player.getInventory().getSelectedSlot() == 2, "no sword after the first hit");
+        });
+        game.waitTicks(3);
+        game.runOnClient(mc -> mc.gameMode.attack(mc.player, friend(mc)));
+        check(held() == 5, "slot after the second hit: " + held());
+
+        // Popping the totem leaves one heart or so, which asks for food first and for the next totem a second later.
+        game.waitTicks(3);
+        command("damage @p 40");
+        game.waitTicks(5);
+        check(held() == 3, "no food in hand after getting hurt: " + held());
+        game.waitTicks(30);
+        check(held() == 4, "the next totem was not picked: " + held());
+        game.getInput().lookAt(0, -60);
+        game.waitTicks(2);
+        game.getInput().holdKeyFor(o -> o.keyUse, 2);
+        game.waitTicks(8);
+        check(game.computeOnClient(mc -> mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)), "right-clicking the totem did not equip it");
+        check(held() == 5, "the old slot did not come back: " + held());
+
+        // In the inventory: the left button picks the totem up, the right one equips it.
+        command("item replace entity @a weapon.offhand with air");
+        command("item replace entity @a inventory.4 with totem_of_undying");
+        command("effect give @a instant_health 1 5");
+        game.waitTicks(30);
+        game.getInput().pressKey(o -> o.keyInventory);
+        game.waitTicks(5);
+        clickTotem(InputConstants.MOUSE_BUTTON_LEFT);
+        check(game.computeOnClient(mc -> mc.player.containerMenu.getCarried().is(Items.TOTEM_OF_UNDYING)), "a left click should pick the totem up as usual");
+        clickTotem(InputConstants.MOUSE_BUTTON_LEFT);
+        clickTotem(InputConstants.MOUSE_BUTTON_RIGHT);
+        game.waitTicks(5);
+        check(game.computeOnClient(mc -> mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)), "a right click did not equip the totem");
+        game.setScreen(() -> null);
+        lowest = 20;
+    }
+
+    /** Another player that only this client knows about. */
+    private static RemotePlayer friend(Minecraft mc) {
+        RemotePlayer p = new RemotePlayer(mc.level, new GameProfile(UUID.randomUUID(), "Friend"));
+        p.setId(1_000_000);
+        return p;
+    }
+
+    private int held() { return game.computeOnClient(mc -> mc.player.getInventory().getSelectedSlot()); }
+
+    private void hold(int slot) {
+        game.getInput().pressKey(o -> o.keyHotbarSlots[slot]);
+        game.waitTicks(3);
+    }
+
+    /** Clicks the fifth slot of the main inventory. */
+    private void clickTotem(int button) {
+        double[] at = game.computeOnClient(mc -> {
+            double scale = mc.getWindow().getGuiScale();
+            int left = (mc.gui.screen().width - 176) / 2, top = (mc.gui.screen().height - 166) / 2;
+            return new double[]{(left + 8 + 4 * 18 + 8) * scale, (top + 84 + 8) * scale};
+        });
+        game.getInput().setCursorPos(at[0], at[1]);
+        game.waitTicks(2);
+        game.getInput().pressMouse(button);
+        game.waitTicks(30); // or the next one counts as a double click
+    }
+
+    /** Changes settings with the real mouse, so it notices when the game numbers its buttons differently. */
+    private void clicks() {
+        Settings all = Burrow.settings();
+        game.setScreen(() -> new BurrowScreen("Movement"));
+        game.waitTicks(15);
+        mouse(all.sprint, InputConstants.MOUSE_BUTTON_LEFT);
+        check(!all.sprint.on(), "a left click did not switch it off");
+        mouse(all.sprint, InputConstants.MOUSE_BUTTON_LEFT);
+        check(all.sprint.on(), "a left click did not switch it on");
+        mouse(all.parkour, InputConstants.MOUSE_BUTTON_LEFT);
+        mouse(all.parkour, InputConstants.MOUSE_BUTTON_RIGHT);
+        check(all.parkour.on(), "a right click did not reset it");
+        game.setScreen(() -> new BurrowScreen("Safety"));
+        game.waitTicks(15);
+        mouse(all.lavaCare, InputConstants.MOUSE_BUTTON_LEFT);
+        check(all.lavaCare.num() > 30, "the slider is at " + all.lavaCare.num());
+        mouse(all.lavaCare, InputConstants.MOUSE_BUTTON_RIGHT);
+        check(all.lavaCare.num() == all.lavaCare.initial, "a right click did not reset the slider");
+        game.setScreen(() -> new BurrowScreen("Mobs"));
+        game.waitTicks(15);
+        mouse(all.threats, InputConstants.MOUSE_BUTTON_LEFT);
+        check(all.threats.get() == Threats.HUNT, "a left click did not change the choice");
+        mouse(all.threats, InputConstants.MOUSE_BUTTON_RIGHT);
+        game.setScreen(() -> null);
+        lowest = 20;
+    }
+
+    /** Clicks near the right end of a setting on the open page. */
+    private void mouse(Settings.Setting<?> setting, int button) {
+        double[] at = game.computeOnClient(mc -> {
+            int[] p = ((BurrowScreen) mc.gui.screen()).find(setting);
+            double scale = mc.getWindow().getGuiScale();
+            return new double[]{p[0] * scale, p[1] * scale};
+        });
+        game.getInput().setCursorPos(at[0], at[1]);
+        game.waitTick();
+        game.getInput().pressMouse(button);
+        game.waitTicks(2);
+    }
+
     private void leave() {
         gear();
         begin(new TravelJob("far off", 40, G, 0));
@@ -438,7 +645,7 @@ public final class InGameTest implements FabricClientGameTest {
         give("oak_planks", 64);
         give("stone_bricks", 40);
         game.waitTicks(40);
-        for (String page : List.of("Mine", "Go to", "Build", "Mining", "Movement", "Safety", "Mobs", "Food & tools", "Building", "Display")) {
+        for (String page : List.of("Mine", "Go to", "Build", "Mining", "Movement", "Safety", "Mobs", "Food & tools", "Building", "PvP", "Display", "Updates")) {
             game.setScreen(() -> new BurrowScreen(page));
             game.runOnClient(mc -> mc.gui.toastManager().clear());
             game.waitTicks(12);

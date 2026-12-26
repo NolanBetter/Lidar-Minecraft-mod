@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import io.github.nolanbetter.burrow.bot.Bot;
 import io.github.nolanbetter.burrow.bot.MineJob;
 import io.github.nolanbetter.burrow.core.Settings;
+import io.github.nolanbetter.burrow.pvp.PvpHelp;
 import io.github.nolanbetter.burrow.ui.BurrowScreen;
 import io.github.nolanbetter.burrow.ui.Hud;
 import io.github.nolanbetter.burrow.ui.Preview;
@@ -25,7 +26,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public final class Burrow implements ClientModInitializer {
-    private static final Logger LOG = LoggerFactory.getLogger("Burrow");
+    static final Logger LOG = LoggerFactory.getLogger("Burrow");
     private static final Settings SETTINGS = new Settings();
     private static Bot bot;
     private static Preview preview;
@@ -48,12 +49,24 @@ public final class Burrow implements ClientModInitializer {
         } catch (IOException e) {
             LOG.warn("Starting with default settings", e);
         }
+        if (!SETTINGS.saved(SETTINGS.anchorSwap)) {
+            try {
+                if (PvpHelp.importOld(FabricLoader.getInstance().getConfigDir())) save();
+            } catch (IOException e) {
+                LOG.warn("Couldn't take over the settings of Respawn Anchor Help", e);
+            }
+        }
         KeyMapping.Category keys = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("burrow", "keys"));
         menuKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.burrow.menu", InputConstants.KEY_B, keys));
         toggleKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.burrow.toggle", InputConstants.KEY_N, keys));
         stopKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.burrow.stop", InputConstants.KEY_J, keys));
 
-        ClientLifecycleEvents.CLIENT_STARTED.register(mc -> bot = new Bot(mc, SETTINGS));
+        PvpHelp.register();
+
+        ClientLifecycleEvents.CLIENT_STARTED.register(mc -> {
+            bot = new Bot(mc, SETTINGS);
+            Updater.start(mc);
+        });
         ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> save());
         ClientTickEvents.END_CLIENT_TICK.register(Burrow::tick);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("burrow", "status"), Hud::draw);
@@ -73,6 +86,7 @@ public final class Burrow implements ClientModInitializer {
             }
             if (preview != null) preview.tick(mc);
         }
+        PvpHelp.tick(mc);
         bot.tick();
     }
 

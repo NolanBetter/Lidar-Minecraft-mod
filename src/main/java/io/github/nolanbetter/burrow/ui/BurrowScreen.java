@@ -1,7 +1,9 @@
 package io.github.nolanbetter.burrow.ui;
 
 import com.mojang.blaze3d.Blaze3D;
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.nolanbetter.burrow.Burrow;
+import io.github.nolanbetter.burrow.Updater;
 import io.github.nolanbetter.burrow.bot.Blueprint;
 import io.github.nolanbetter.burrow.bot.Bot;
 import io.github.nolanbetter.burrow.bot.MineJob;
@@ -12,6 +14,7 @@ import io.github.nolanbetter.burrow.core.Ore;
 import io.github.nolanbetter.burrow.core.Settings;
 import io.github.nolanbetter.burrow.core.Settings.Waypoint;
 import io.github.nolanbetter.burrow.core.Shapes;
+import io.github.nolanbetter.burrow.pvp.PvpHelp;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -111,6 +114,8 @@ public final class BurrowScreen extends Screen {
             case "Mine" -> mine();
             case "Go to" -> travel();
             case "Build" -> construct();
+            case "PvP" -> pvp();
+            case "Updates" -> updates();
             default -> options(settings.groups.get(page), 0);
         };
         contentH = end + 4;
@@ -135,6 +140,31 @@ public final class BurrowScreen extends Screen {
             y += 25;
         }
         return y;
+    }
+
+    private int pvp() {
+        int y = 0;
+        if (PvpHelp.replaced()) {
+            add(new Control.Label(() -> "Respawn Anchor Help is still installed, so these are off.", Ui.BAD), 1, 0, inner(), 9);
+            add(new Control.Label(() -> "Delete its jar from your mods folder to use them.", Ui.BAD), 1, 11, inner(), 9);
+            y = 28;
+        }
+        return options(settings.groups.get(page), y);
+    }
+
+    private int updates() {
+        int y = options(settings.groups.get(page), 0);
+        add(new Control.Row("Burrow " + Updater.version(), Updater::status, null, null, null), 0, y, inner(), 22);
+        add(new Control.Button(() -> "Check now", false, Updater::canCheck, () -> Updater.check(minecraft)), 0, y + 25, inner(), 20);
+        return y + 48;
+    }
+
+    /** Where to click a setting on the open page, or null if it isn't in view. */
+    public int[] find(Settings.Setting<?> setting) {
+        for (Control c : controls)
+            if (c instanceof Control.Option o && o.setting == setting && c.y >= scroll && c.y + c.h <= scroll + viewH())
+                return new int[]{left + SIDE + PAD + c.x + c.w - 20, top + HEAD + c.y + c.h / 2 - (int) scroll};
+        return null;
     }
 
     private int mine() {
@@ -258,7 +288,9 @@ public final class BurrowScreen extends Screen {
         for (Path p : Schematics.list(folder)) {
             add(new Control.Row(p.getFileName().toString(), () -> "", "Place", () -> {
                 try {
-                    preview(Schematics.load(p));
+                    Schematics.Loaded l = Schematics.load(p);
+                    preview(l.blueprint());
+                    if (!l.unknown().isEmpty()) minecraft.gui.hud.setOverlayMessage(Component.literal("Left out, this game doesn't have them: " + String.join(", ", l.unknown())), false);
                 } catch (IOException e) {
                     notice = "Can't open it: " + e.getMessage();
                 }
@@ -361,32 +393,38 @@ public final class BurrowScreen extends Screen {
 
     private List<Tab> tabs() {
         List<Tab> out = new ArrayList<>();
-        int y = top + 30;
+        int y = top + 28, row = row();
         for (String s : TASKS) {
             out.add(new Tab(s, y));
-            y += 18;
+            y += row;
         }
-        y += 18;
+        y += row - 1;
         for (String s : settings.groups.keySet()) {
             out.add(new Tab(s, y));
-            y += 17;
+            y += row;
         }
         return out;
     }
+
+    /** Height of a line in the side bar. Shrinks so that everything fits on a small screen. */
+    private int row() { return Math.min(18, (panelH - 32) / (TASKS.size() + 1 + settings.groups.size())); }
 
     private void side(GuiGraphicsExtractor g, int mx, int my) {
         Ui.round(g, left + 10, top + 11, 8, 8, 2, Ui.accent());
         Ui.round(g, left + 12, top + 14, 4, 5, 1, Ui.SIDE);
         g.text(font, "Burrow", left + 23, top + 12, Ui.TEXT, false);
-        g.text(font, "Settings", left + 11, top + 30 + TASKS.size() * 18 + 6, 0xFF5B6473, false);
+        int h = row() - 1;
+        g.text(font, "Settings", left + 11, top + 28 + TASKS.size() * row() + (h - 7) / 2, 0xFF5B6473, false);
         for (Tab t : tabs()) {
-            boolean on = t.name.equals(page), hover = mx >= left + 5 && mx < left + SIDE - 3 && my >= t.y && my < t.y + 16;
-            if (on) Ui.round(g, left + 5, t.y, SIDE - 9, 16, 3, Ui.mix(Ui.SIDE, Ui.accent(), 0.22F));
-            else if (hover) Ui.round(g, left + 5, t.y, SIDE - 9, 16, 3, Ui.CARD);
-            if (on) Ui.round(g, left + 5, t.y + 4, 2, 8, 0, Ui.accent());
-            g.text(font, t.name, left + 12, t.y + 5, on ? Ui.TEXT : hover ? Ui.TEXT : Ui.MUTED, false);
+            boolean on = t.name.equals(page), hover = overTab(t, mx, my);
+            if (on) Ui.round(g, left + 5, t.y, SIDE - 9, h, 3, Ui.mix(Ui.SIDE, Ui.accent(), 0.22F));
+            else if (hover) Ui.round(g, left + 5, t.y, SIDE - 9, h, 3, Ui.CARD);
+            if (on) Ui.round(g, left + 5, t.y + (h - 8) / 2, 2, 8, 0, Ui.accent());
+            g.text(font, t.name, left + 12, t.y + (h - 7) / 2, on || hover ? Ui.TEXT : Ui.MUTED, false);
         }
     }
+
+    private boolean overTab(Tab t, double mx, double my) { return mx >= left + 5 && mx < left + SIDE - 3 && my >= t.y && my < t.y + row() - 1; }
 
     private record Action(String text, boolean primary, Runnable run) {}
 
@@ -401,7 +439,7 @@ public final class BurrowScreen extends Screen {
             else out.add(new Action("Pause", true, () -> bot.pause("Paused")));
         } else if (page.equals("Build")) {
             out.add(new Action("Place it", true, () -> preview(Blueprint.shape(shape, buildW, buildH, buildL, material))));
-        } else if (!page.equals("Go to") && (!settings.ores.isEmpty() || !settings.extraBlocks.isEmpty())) {
+        } else if (!page.equals("Go to") && !page.equals("Updates") && (!settings.ores.isEmpty() || !settings.extraBlocks.isEmpty())) {
             out.add(new Action("Start mining", true, () -> start(new MineJob())));
         }
         return out;
@@ -436,14 +474,16 @@ public final class BurrowScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent e, boolean twice) {
         double mx = e.x(), my = e.y();
         int cx = left + SIDE + PAD, cy = top + HEAD, foot = top + panelH - FOOT;
-        for (Tab t : tabs())
-            if (mx >= left + 5 && mx < left + SIDE - 3 && my >= t.y && my < t.y + 16) {
+        boolean main = e.button() == InputConstants.MOUSE_BUTTON_LEFT;
+        if (!main && e.button() != InputConstants.MOUSE_BUTTON_RIGHT) return true;
+        if (main) for (Tab t : tabs())
+            if (overTab(t, mx, my)) {
                 Ui.clickSound();
                 open(t.name);
                 return true;
             }
         int right = left + panelW - PAD;
-        for (Action a : actions()) {
+        if (main) for (Action a : actions()) {
             right -= BUTTON_W;
             if (mx >= right && mx < right + BUTTON_W && my >= foot + 7 && my < foot + 26) {
                 Ui.clickSound();
@@ -457,6 +497,7 @@ public final class BurrowScreen extends Screen {
         double vx = mx - cx, vy = my - cy + scroll;
         for (Control c : List.copyOf(controls)) {
             if (!c.over(vx, vy)) continue;
+            if (!main && !(c instanceof Control.Option)) return true; // the right button only resets settings
             if (c instanceof Control.Field f) {
                 setFocused(f.box);
                 f.press(new MouseButtonEvent(vx, vy, e.buttonInfo()), twice);

@@ -2,5 +2,16 @@
 	"key.category.burrow.keys": "Burrow",
 	"key.burrow.menu": "Open menu",
 	"key.burrow.toggle": "Start, pause or confirm",
-	"key.burrow.stop": "Stop or cancel"
+	"key.burrow.stop": "Stop or cancel",
+	"key.category.burrow.pvp": "Burrow PvP",
+	"key.respawn-anchor-help.swap": "Turn on or off: Anchor and glowstone swap",
+	"key.respawn-anchor-help.explosions": "Turn on or off: Hide explosion particles",
+	"key.respawn-anchor-help.totems": "Turn on or off: Hide totem particles",
+	"key.respawn-anchor-help.totemswap": "Turn on or off: Pick the next totem",
+	"key.respawn-anchor-help.shield": "Turn on or off: Shield when out of totems",
+	"key.respawn-anchor-help.totemclick": "Turn on or off: Right-click totem in inventory",
+	"key.respawn-anchor-help.totemhand": "Turn on or off: Right-click totem in hand",
+	"key.respawn-anchor-help.totemreturn": "Turn on or off: Go back after equipping",
+	"key.respawn-anchor-help.sword": "Turn on or off: Sword swap on hit",
+	"key.respawn-anchor-help.foodswap": "Turn on or off: Pick food when hurt"
 }

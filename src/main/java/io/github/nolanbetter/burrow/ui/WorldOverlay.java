@@ -9,6 +9,7 @@ import io.github.nolanbetter.burrow.core.Pos;
 import io.github.nolanbetter.burrow.core.Settings;
 import io.github.nolanbetter.burrow.core.Step;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelExtractionContext;
@@ -26,7 +27,13 @@ import net.minecraft.world.phys.Vec3;
 /** Draws the route, ores, mobs and builds into the world. */
 public final class WorldOverlay {
     private static final int DIG = 0xFF6B6B, PLACE = 0x6EA8FF;
-    private static final int MAX_STEPS = 160, MAX_ORES = 300, MAX_GHOSTS = 500;
+    private static final int MAX_STEPS = 160, MAX_ORES = 300, MAX_BOXES = 1500;
+    static final int MAX_GHOSTS = 500;
+
+    /** The missing blocks to draw, picked again twice a second because a build can have many thousands. */
+    private static List<Map.Entry<Long, BlockState>> ghosts = List.of();
+    private static Map<Long, BlockState> ghostsOf;
+    private static long ghostsAt;
 
     private WorldOverlay() {}
 
@@ -36,7 +43,10 @@ public final class WorldOverlay {
         if (bot == null || mc.player == null) return;
         Vec3 eye = context.camera().position();
         Settings s = bot.settings;
-        if (Burrow.preview() != null) ghosts(Burrow.preview().cells(), eye, s);
+        if (Burrow.preview() != null) {
+            ghosts(Burrow.preview().cells(), eye, s);
+            boxes(Burrow.preview().boxes(), eye, s);
+        }
         if (bot.job() == null) return;
         if (s.showOres.on()) ores(bot, eye);
         if (s.ghost.on() && bot.job() instanceof BuildJob b) ghosts(b.cells(), eye, s);
@@ -115,20 +125,42 @@ public final class WorldOverlay {
         }
     }
 
+    /** The shape of a big build. Joined boxes that are small and far away go first if there are too many. */
+    private static void boxes(List<AABB> boxes, Vec3 eye, Settings s) {
+        int rgb = Ui.accent();
+        List<AABB> drawn = boxes;
+        if (boxes.size() > MAX_BOXES) drawn = boxes.stream().sorted(Comparator.comparingDouble(b -> b.distanceToSqr(eye) / (b.getSize() * b.getSize()))).limit(MAX_BOXES).toList();
+        for (AABB b : drawn) show(s, Gizmos.cuboid(b.deflate(0.03), GizmoStyle.strokeAndFill(Ui.alpha(rgb, 150), 1.5F, Ui.alpha(rgb, 14))));
+    }
+
+    private static boolean built(BlockState want, BlockState now) { return want.isAir() ? now.canBeReplaced() : now.getBlock() == want.getBlock(); }
+
     private static void ghosts(Map<Long, BlockState> cells, Vec3 eye, Settings s) {
+        if (cells.isEmpty()) return;
         Minecraft mc = Minecraft.getInstance();
-        int rgb = Ui.accent(), drawn = 0;
-        long at = Pos.pack((int) eye.x, (int) eye.y, (int) eye.z);
-        for (var e : cells.entrySet()) {
-            long c = e.getKey();
-            if (Pos.distSq(c, at) > 48 * 48) continue;
-            BlockState now = mc.level.getBlockState(block(c));
-            boolean remove = e.getValue().isAir();
-            if (remove ? now.canBeReplaced() : now.getBlock() == e.getValue().getBlock()) continue;
-            if (++drawn > MAX_GHOSTS) return;
-            int color = remove || !now.canBeReplaced() ? DIG : rgb;
-            show(s, Gizmos.cuboid(new AABB(block(c)).deflate(0.03), GizmoStyle.strokeAndFill(Ui.alpha(color, 130), 1.5F, Ui.alpha(color, 12))));
+        long time = System.currentTimeMillis();
+        if (cells != ghostsOf || time > ghostsAt + 500) {
+            ghosts = nearest(mc, cells, Pos.pack((int) eye.x, (int) eye.y, (int) eye.z));
+            ghostsOf = cells;
+            ghostsAt = time;
         }
+        for (var e : ghosts) {
+            BlockState now = mc.level.getBlockState(block(e.getKey()));
+            if (built(e.getValue(), now)) continue;
+            int color = e.getValue().isAir() || !now.canBeReplaced() ? DIG : Ui.accent();
+            show(s, Gizmos.cuboid(new AABB(block(e.getKey())).deflate(0.03), GizmoStyle.strokeAndFill(Ui.alpha(color, 130), 1.5F, Ui.alpha(color, 12))));
+        }
+    }
+
+    private static List<Map.Entry<Long, BlockState>> nearest(Minecraft mc, Map<Long, BlockState> cells, long eye) {
+        // One list per block of distance, so nothing has to be sorted.
+        List<List<Map.Entry<Long, BlockState>>> rings = new ArrayList<>();
+        for (int i = 0; i < 48; i++) rings.add(new ArrayList<>());
+        for (var e : cells.entrySet()) {
+            int d = (int) Math.sqrt(Pos.distSq(e.getKey(), eye));
+            if (d < rings.size() && rings.get(d).size() < MAX_GHOSTS && !built(e.getValue(), mc.level.getBlockState(block(e.getKey())))) rings.get(d).add(e);
+        }
+        return rings.stream().flatMap(List::stream).limit(MAX_GHOSTS).toList();
     }
 
     private static BlockPos block(long p) { return new BlockPos(Pos.x(p), Pos.y(p), Pos.z(p)); }

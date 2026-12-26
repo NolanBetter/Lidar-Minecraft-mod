@@ -1,5 +1,6 @@
 package io.github.nolanbetter.burrow.ui;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.nolanbetter.burrow.core.Settings;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
@@ -128,7 +129,7 @@ abstract class Control {
     }
 
     static final class Option extends Control {
-        private final Settings.Setting<?> setting;
+        final Settings.Setting<?> setting;
         private boolean dragging;
 
         Option(Settings.Setting<?> setting) { this.setting = setting; }
@@ -173,7 +174,7 @@ abstract class Control {
 
         @Override
         boolean click(double mx, double my, int button) {
-            if (button == 1) {
+            if (button == InputConstants.MOUSE_BUTTON_RIGHT) {
                 setting.reset();
                 Ui.clickSound();
                 return true;

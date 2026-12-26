@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -120,6 +121,7 @@ public final class Settings {
 
     public final Map<String, List<Setting<?>>> groups = new LinkedHashMap<>();
     private List<Setting<?>> open;
+    private final Set<String> read = new HashSet<>();
 
     { group("Mining"); }
     public final Toggle xray = toggle("xray", "Find hidden ores", true, "Go for ores anywhere in loaded chunks. Off: only ores you could actually see.");
@@ -166,6 +168,20 @@ public final class Settings {
     public final Toggle ghost = toggle("ghost", "Show preview", true, "Outlines the blocks that are still missing.");
     public final Slider placeDelay = slider("placeDelay", "Delay between blocks", 3, 1, 10, 1, " ticks", "Raise this if the server rejects blocks.");
 
+    { group("PvP"); }
+    public final Toggle anchorSwap = toggle("anchorSwap", "Anchor and glowstone swap", true, "Place an anchor to get glowstone in hand, charge it to get anchors back.");
+    public final Toggle totemSwap = toggle("totemSwap", "Pick the next totem", true, "Selects a new totem when yours is used up. You press the off hand key.");
+    public final Slider totemDelay = slider("totemDelay", "Wait before the next totem", 20, 0, 100, 1, " ticks", "20 ticks are one second.");
+    public final Toggle shieldFallback = toggle("shieldFallback", "Shield when out of totems", true, "Selects a shield if there is no totem left on your hotbar.");
+    public final Toggle totemClickInventory = toggle("totemClickInventory", "Right-click totem in inventory", true, "Sends it straight to your off hand.");
+    public final Toggle totemClickHand = toggle("totemClickHand", "Right-click totem in hand", true, "Moves the totem you hold to your off hand.");
+    public final Toggle totemReturn = toggle("totemReturn", "Go back after equipping", true, "Then selects what you held before the totem.");
+    public final Toggle swordSwap = toggle("swordSwap", "Sword swap on hit", true, "Hit a player to switch to your sword, hit again to switch back.");
+    public final Toggle foodSwap = toggle("foodSwap", "Pick food when hurt", true, "Selects your best food. You still hold right-click to eat.");
+    public final Slider foodHearts = slider("foodHearts", "Pick food below", 7, 1, 9.5, 0.5, " hearts", "Gives your slot back once you have healed.");
+    public final Toggle hideExplosions = toggle("hideExplosions", "Hide explosion particles", true, "So you can see during crystal and anchor fights.");
+    public final Toggle hideTotems = toggle("hideTotems", "Hide totem particles", true, "Leaves the animation and the sound alone.");
+
     { group("Display"); }
     public final Toggle showPath = toggle("showPath", "Show route", true, "Draws where it is going, what it will mine and what it will place.");
     public final Toggle showOres = toggle("showOres", "Highlight ores", true, "Outlines the ores it knows about.");
@@ -174,6 +190,9 @@ public final class Settings {
     public final Toggle hud = toggle("hud", "Status panel", true, "Shows what it is doing while you play.");
     public final Choice<Corner> hudCorner = choice("hudCorner", "Panel position", Corner.TOP_LEFT, "Which corner of the screen the panel sits in.");
     public final Choice<Accent> accent = choice("accent", "Colour", Accent.AMBER, "Used for the menu, the panel and the route.");
+
+    { group("Updates"); }
+    public final Toggle autoUpdate = toggle("autoUpdate", "Update automatically", true, "Gets new versions from GitHub when the game starts. They load on the next start.");
 
     public final Set<Ore> ores = EnumSet.of(Ore.DIAMOND, Ore.IRON, Ore.GOLD, Ore.COAL);
     /** Extra block ids to mine, such as minecraft:obsidian. */
@@ -195,6 +214,9 @@ public final class Settings {
 
     private <E extends Enum<E>> Choice<E> choice(String key, String name, E v, String help) { return add(new Choice<>(key, name, v, help)); }
 
+    /** Whether the config file had a value for it. */
+    public boolean saved(Setting<?> s) { return read.contains(s.key); }
+
     public JsonObject toJson() {
         JsonObject root = new JsonObject(), values = new JsonObject();
         groups.values().forEach(g -> g.forEach(s -> values.add(s.key, s.save())));
@@ -209,7 +231,7 @@ public final class Settings {
     /** Unknown or broken entries keep their current value, so an old config never stops the game from starting. */
     public void fromJson(JsonObject root) {
         if (root.get("settings") instanceof JsonObject values)
-            groups.values().forEach(g -> g.forEach(s -> attempt(() -> { if (values.has(s.key)) s.load(values.get(s.key)); })));
+            groups.values().forEach(g -> g.forEach(s -> attempt(() -> { if (values.has(s.key) && read.add(s.key)) s.load(values.get(s.key)); })));
         if (root.has("ores")) attempt(() -> {
             Set<Ore> read = EnumSet.noneOf(Ore.class);
             for (JsonElement e : root.getAsJsonArray("ores")) attempt(() -> read.add(Ore.valueOf(e.getAsString())));

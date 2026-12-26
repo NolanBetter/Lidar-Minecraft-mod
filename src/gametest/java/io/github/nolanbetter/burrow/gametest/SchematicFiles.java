@@ -32,7 +32,12 @@ final class SchematicFiles {
         int[] ids = new int[w * h * l];
         for (var e : cells.entrySet()) ids[(Pos.y(e.getKey()) * l + Pos.z(e.getKey())) * w + Pos.x(e.getKey())] = states.indexOf(e.getValue());
         ListTag palette = new ListTag();
-        for (BlockState s : states) palette.add(NbtUtils.writeBlockState(s));
+        for (BlockState s : states) {
+            CompoundTag t = NbtUtils.writeBlockState(s), old = new CompoundTag();
+            old.put("Name", t.get("id"));
+            if (t.contains("properties")) old.put("Properties", t.get("properties"));
+            palette.add(old); // Litematica and every structure file from before 26 use these names
+        }
 
         CompoundTag nbt = new CompoundTag();
         ListTag blocks = new ListTag();

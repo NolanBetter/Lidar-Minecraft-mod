@@ -1,22 +1,27 @@
 package io.github.nolanbetter.burrow.bot;
 
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.serialization.Dynamic;
 import io.github.nolanbetter.burrow.core.Pos;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
-import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.NbtUtils;
+import net.minecraft.util.datafix.DataFixers;
+import net.minecraft.util.datafix.fixes.References;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -24,7 +29,15 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class Schematics {
     private static final int MAX_BLOCKS = 200_000;
 
-    private Schematics() {}
+    /** The game version the file was saved in, or 0 if it doesn't say. */
+    private final int version;
+    private final Map<Long, BlockState> cells = new LinkedHashMap<>();
+    private final Set<String> unknown = new LinkedHashSet<>();
+
+    private Schematics(int version) { this.version = version; }
+
+    /** @param unknown names of blocks that were left out because this game doesn't have them */
+    public record Loaded(Blueprint blueprint, Set<String> unknown) {}
 
     public static List<Path> list(Path folder) {
         try {
@@ -38,18 +51,23 @@ public final class Schematics {
         }
     }
 
-    public static Blueprint load(Path file) throws IOException {
-        String name = file.getFileName().toString();
+    public static Loaded load(Path file) throws IOException {
+        String name = file.getFileName().toString(), kind = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
         CompoundTag root = NbtIo.readCompressed(file, NbtAccounter.create(256L << 20));
-        Map<Long, BlockState> cells;
+        if (root.contains("Schematic")) root = root.getCompoundOrEmpty("Schematic");
+        Schematics in = new Schematics(root.getIntOr(kind.equals("litematic") ? "MinecraftDataVersion" : "DataVersion", 0));
         try {
-            if (name.toLowerCase(Locale.ROOT).endsWith(".litematic")) cells = litematic(root);
-            else if (name.toLowerCase(Locale.ROOT).endsWith(".nbt")) cells = structure(root);
-            else cells = sponge(root);
+            switch (kind) {
+                case "litematic" -> in.litematic(root);
+                case "nbt" -> in.structure(root);
+                default -> in.sponge(root);
+            }
         } catch (RuntimeException e) {
             throw new IOException("Damaged or unknown format", e);
         }
-        if (cells.isEmpty()) throw new IOException("No blocks in it");
+        Map<Long, BlockState> cells = in.cells;
+        if (!in.unknown.isEmpty()) Bot.LOG.warn("{} has blocks this game doesn't know: {}", name, in.unknown);
+        if (cells.isEmpty()) throw new IOException(in.unknown.isEmpty() ? "No blocks in it" : "This game has none of its blocks");
         // Start at 0,0,0 whatever the file's own offsets were.
         int x0 = Integer.MAX_VALUE, y0 = x0, z0 = x0, x1 = Integer.MIN_VALUE;
         for (long c : cells.keySet()) {
@@ -60,24 +78,22 @@ public final class Schematics {
         }
         Map<Long, BlockState> moved = new LinkedHashMap<>();
         for (var e : cells.entrySet()) moved.put(Pos.offset(e.getKey(), -x0, -y0, -z0), e.getValue());
-        return new Blueprint(name.substring(0, name.lastIndexOf('.')), moved, true, x1 - x0 + 1);
+        return new Loaded(new Blueprint(name.substring(0, name.lastIndexOf('.')), moved, true, x1 - x0 + 1), in.unknown);
     }
 
-    private static void put(Map<Long, BlockState> out, int x, int y, int z, BlockState s) throws IOException {
+    private void put(int x, int y, int z, BlockState s) throws IOException {
         if (s.isAir() || s.is(Blocks.STRUCTURE_VOID)) return;
-        out.put(Pos.pack(x, y, z), s);
-        if (out.size() > MAX_BLOCKS) throw new IOException("Too big, the limit is " + MAX_BLOCKS + " blocks");
+        cells.put(Pos.pack(x, y, z), s);
+        if (cells.size() > MAX_BLOCKS) throw new IOException("Too big, the limit is " + MAX_BLOCKS + " blocks");
     }
 
-    private static Map<Long, BlockState> sponge(CompoundTag root) throws IOException {
-        CompoundTag s = root.contains("Schematic") ? root.getCompoundOrEmpty("Schematic") : root;
-        int w = s.getIntOr("Width", 0) & 0xFFFF, l = s.getIntOr("Length", 0) & 0xFFFF;
-        CompoundTag blocks = s.contains("Blocks") ? s.getCompoundOrEmpty("Blocks") : s;
+    private void sponge(CompoundTag root) throws IOException {
+        int w = root.getIntOr("Width", 0) & 0xFFFF, l = root.getIntOr("Length", 0) & 0xFFFF;
+        CompoundTag blocks = root.contains("Blocks") ? root.getCompoundOrEmpty("Blocks") : root;
         CompoundTag palette = blocks.getCompoundOrEmpty("Palette");
-        byte[] data = blocks.getByteArray(blocks == s ? "BlockData" : "Data").orElseThrow(() -> new IOException("No block data"));
+        byte[] data = blocks.getByteArray(blocks == root ? "BlockData" : "Data").orElseThrow(() -> new IOException("No block data"));
         BlockState[] states = new BlockState[palette.keySet().stream().mapToInt(k -> palette.getIntOr(k, 0)).max().orElse(-1) + 1];
-        for (String key : palette.keySet()) states[palette.getIntOr(key, 0)] = parse(key);
-        Map<Long, BlockState> out = new LinkedHashMap<>();
+        for (String key : palette.keySet()) states[palette.getIntOr(key, 0)] = state(tag(key));
         for (int i = 0, n = 0; i < data.length; n++) {
             int id = 0, shift = 0;
             byte b;
@@ -86,35 +102,37 @@ public final class Schematics {
                 id |= (b & 127) << shift;
                 shift += 7;
             } while ((b & 128) != 0 && i < data.length);
-            put(out, n % w, n / (w * l), n / w % l, states[id]);
-        }
-        return out;
-    }
-
-    private static BlockState parse(String text) {
-        try {
-            return BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK, text, false).blockState();
-        } catch (CommandSyntaxException unknownBlock) {
-            Bot.LOG.warn("Skipping unknown block {}", text);
-            return Blocks.AIR.defaultBlockState();
+            put(n % w, n / (w * l), n / w % l, states[id]);
         }
     }
 
-    private static Map<Long, BlockState> structure(CompoundTag root) throws IOException {
+    /** Turns {@code minecraft:oak_log[axis=y]} into the form the other formats use. */
+    private static CompoundTag tag(String text) {
+        CompoundTag t = new CompoundTag();
+        int open = text.indexOf('[');
+        t.putString("Name", open < 0 ? text : text.substring(0, open));
+        if (open < 0) return t;
+        CompoundTag properties = new CompoundTag();
+        for (String p : text.substring(open + 1, text.lastIndexOf(']')).split(",")) {
+            int is = p.indexOf('=');
+            if (is > 0) properties.putString(p.substring(0, is).trim(), p.substring(is + 1).trim());
+        }
+        t.put("Properties", properties);
+        return t;
+    }
+
+    private void structure(CompoundTag root) throws IOException {
         ListTag palette = root.contains("palettes") ? root.getListOrEmpty("palettes").getListOrEmpty(0) : root.getListOrEmpty("palette");
         BlockState[] states = palette(palette);
-        Map<Long, BlockState> out = new LinkedHashMap<>();
         ListTag blocks = root.getListOrEmpty("blocks");
         for (int i = 0; i < blocks.size(); i++) {
             CompoundTag b = blocks.getCompoundOrEmpty(i);
             ListTag p = b.getListOrEmpty("pos");
-            put(out, p.getIntOr(0, 0), p.getIntOr(1, 0), p.getIntOr(2, 0), states[b.getIntOr("state", 0)]);
+            put(p.getIntOr(0, 0), p.getIntOr(1, 0), p.getIntOr(2, 0), states[b.getIntOr("state", 0)]);
         }
-        return out;
     }
 
-    private static Map<Long, BlockState> litematic(CompoundTag root) throws IOException {
-        Map<Long, BlockState> out = new LinkedHashMap<>();
+    private void litematic(CompoundTag root) throws IOException {
         CompoundTag regions = root.getCompoundOrEmpty("Regions");
         for (String name : regions.keySet()) {
             CompoundTag r = regions.getCompoundOrEmpty(name), pos = r.getCompoundOrEmpty("Position"), size = r.getCompoundOrEmpty("Size");
@@ -132,15 +150,35 @@ public final class Schematics {
                 int word = (int) (at >> 6), shift = (int) (at & 63);
                 long v = data[word] >>> shift;
                 if (shift + bits > 64) v |= data[word + 1] << (64 - shift);
-                put(out, x0 + i % sx, y0 + i / (sx * sz), z0 + i / sx % sz, states[(int) (v & mask)]);
+                put(x0 + i % sx, y0 + i / (sx * sz), z0 + i / sx % sz, states[(int) (v & mask)]);
             }
         }
+    }
+
+    private BlockState[] palette(ListTag list) {
+        BlockState[] out = new BlockState[list.size()];
+        for (int i = 0; i < out.length; i++) out[i] = state(list.getCompoundOrEmpty(i));
         return out;
     }
 
-    private static BlockState[] palette(ListTag list) {
-        BlockState[] out = new BlockState[list.size()];
-        for (int i = 0; i < out.length; i++) out[i] = NbtUtils.readBlockState(BuiltInRegistries.BLOCK, list.getCompoundOrEmpty(i));
-        return out;
+    /**
+     * Reads a block from any game version. Blocks get renamed now and then, and 26.x also renamed the fields around
+     * them from Name and Properties to id and properties, while programs like Litematica still write the old ones.
+     */
+    private BlockState state(CompoundTag saved) {
+        CompoundTag t = saved;
+        int now = SharedConstants.getCurrentVersion().dataVersion().version();
+        if (version > 0 && version < now) t = (CompoundTag) DataFixers.getDataFixer().update(References.BLOCK_STATE, new Dynamic<>(NbtOps.INSTANCE, t), version, now).getValue();
+        t = t.copy();
+        rename(t, "Name", "id");
+        rename(t, "Properties", "properties");
+        BlockState s = NbtUtils.readBlockState(BuiltInRegistries.BLOCK, t);
+        String name = t.getStringOr("id", "?");
+        if (s.isAir() && !name.matches("(minecraft:)?(cave_|void_)?air")) unknown.add(name);
+        return s;
+    }
+
+    private static void rename(CompoundTag t, String from, String to) {
+        if (t.contains(from) && !t.contains(to)) t.put(to, t.get(from));
     }
 }

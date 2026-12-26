@@ -35,7 +35,6 @@ public record Blueprint(String name, Map<Long, BlockState> cells, boolean exact,
 
     /** World positions when built at {@code origin}, seen by someone looking towards {@code facing}. */
     public Map<Long, BlockState> at(BlockPos origin, Direction facing) {
-        Direction right = facing.getClockWise();
         // Schematics are stored as if looking south, where x runs to the left.
         Rotation turn = switch (facing) {
             case SOUTH -> Rotation.NONE;
@@ -44,13 +43,17 @@ public record Blueprint(String name, Map<Long, BlockState> cells, boolean exact,
             default -> Rotation.COUNTERCLOCKWISE_90;
         };
         Map<Long, BlockState> out = new LinkedHashMap<>();
-        cells.forEach((c, s) -> {
-            int side = Pos.x(c) - (width - 1) / 2, away = Pos.z(c);
-            if (exact) side = -side;
-            out.put(Pos.pack(origin.getX() + right.getStepX() * side + facing.getStepX() * away, origin.getY() + Pos.y(c),
-                    origin.getZ() + right.getStepZ() * side + facing.getStepZ() * away), exact ? s.rotate(turn) : s);
-        });
+        cells.forEach((c, s) -> out.put(at(c, origin, facing), exact ? s.rotate(turn) : s));
         return out;
+    }
+
+    /** Where one block of the plan goes. */
+    public long at(long cell, BlockPos origin, Direction facing) {
+        Direction right = facing.getClockWise();
+        int side = Pos.x(cell) - (width - 1) / 2, away = Pos.z(cell);
+        if (exact) side = -side;
+        return Pos.pack(origin.getX() + right.getStepX() * side + facing.getStepX() * away, origin.getY() + Pos.y(cell),
+                origin.getZ() + right.getStepZ() * side + facing.getStepZ() * away);
     }
 
     /** Whether a block in the world is good enough for the plan. */

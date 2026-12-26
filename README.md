@@ -8,6 +8,12 @@ A mining, travel and building bot for Minecraft **26.3** (Fabric). It works like
 - **Stay alive**: keeps away from lava, long drops and mobs, fights what gets too close, uses a shield, eats, heals, and as a last resort leaves the world before you die.
 - **See the plan**: the route, the blocks it will dig (red) or place (blue), the ores and the mobs it is avoiding are drawn in the world.
 
+![The Mine page](docs/menu.png)
+
+| Safety settings | Building a room |
+|---|---|
+| ![Safety page](docs/safety.png) | ![Ghost blocks while building](docs/building.png) |
+
 ## Install
 
 1. Install [Fabric Loader](https://fabricmc.net/use/installer/) 0.20.1 or newer for Minecraft 26.3.

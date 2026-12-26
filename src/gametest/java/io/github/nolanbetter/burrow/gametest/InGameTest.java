@@ -28,6 +28,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.item.Item;
@@ -98,6 +99,9 @@ public final class InGameTest implements FabricClientGameTest {
                 server = w.getServer();
                 w.getConnection().waitForChunksRender();
                 play(scenes, wanted);
+            } catch (IllegalStateException e) {
+                if (!wanted.contains("leave")) throw e; // leaving early is the point of that scene
+                context.setScreen(TitleScreen::new);
             }
         }
         if (results.values().stream().anyMatch(r -> r.startsWith("FAILED"))) throw new AssertionError(results.toString());

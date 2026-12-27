@@ -15,8 +15,12 @@ import net.minecraft.world.item.ItemStack;
 /** One element of a menu page. Positions are relative to the page. */
 abstract class Control {
     int x, y, w, h;
-    /** Runs from 0 to 1 while hovered or on, for soft transitions. */
-    private float glow, state;
+    static final float GLOW = 100, SWITCH = 220, SLIDE = 45;
+    static final String RESET = " Right-click to reset.";
+
+    /** Runs from 0 to 1 while hovered or on, for soft transitions. Below 0: not drawn yet. */
+    private float glow, state = -1;
+    private double slid = -1;
 
     Control at(int x, int y, int w, int h) {
         this.x = x;
@@ -37,11 +41,24 @@ abstract class Control {
 
     String tip() { return null; }
 
-    float glow(boolean hover) { return glow = approach(glow, hover); }
+    /** Whether a right click puts it back to normal. */
+    boolean resets() { return false; }
 
-    float state(boolean on) { return state = approach(state, on); }
+    float glow(boolean hover) { return glow = Ui.fade(glow, hover, GLOW); }
 
-    private static float approach(float v, boolean up) { return Math.clamp(v + (up ? 0.16F : -0.16F), 0, 1); }
+    /** Doesn't move when the page has just opened, only after a change. */
+    float state(boolean on) { return Ui.ease(state = state < 0 ? (on ? 1 : 0) : Ui.fade(state, on, SWITCH)); }
+
+    /** The same for a slider, from 0 to 1. */
+    float slid(double to) { return (float) (slid = slid < 0 ? to : Ui.follow(slid, to, SLIDE)); }
+
+    /** The white part of a slider, between the pixels if need be. */
+    private static void knob(GuiGraphicsExtractor g, float x, int y, int w, int h, int r, int color) {
+        g.pose().pushMatrix();
+        g.pose().translate(x, y);
+        Ui.round(g, 0, 0, w, h, r, color);
+        g.pose().popMatrix();
+    }
 
     // ---- kinds ----
 
@@ -150,15 +167,16 @@ abstract class Control {
                     float s = state(b.on());
                     int kx = x + w - 30, ky = y + (h - 12) / 2;
                     Ui.round(g, kx, ky, 22, 12, 4, Ui.mix(0xFF3A4250, Ui.accent(), s));
-                    Ui.round(g, kx + 2 + Math.round(s * 10), ky + 2, 8, 8, 3, Ui.mix(0xFFB4BCC9, 0xFFFFFFFF, s));
+                    int wide = 8 + Math.round(12 * s * (1 - s)); // stretches a little on the way
+                    knob(g, kx + 2 + s * (18 - wide), ky + 2, wide, 8, 3, Ui.mix(0xFFB4BCC9, 0xFFFFFFFF, s));
                 }
                 case Settings.Slider d -> {
-                    float v = (float) ((d.num() - d.min) / (d.max - d.min));
+                    float v = slid((d.num() - d.min) / (d.max - d.min));
                     String s = d.text();
                     g.text(f, s, x + w - 8 - f.width(s), y + 4, Ui.accent(), false);
                     int bx = knobX(), by = y + h - 7;
                     Ui.bar(g, bx, by, 96, 3, v, Ui.accent());
-                    Ui.round(g, bx + Math.round(v * 90), by - 2, 6, 7, 2, 0xFFFFFFFF);
+                    knob(g, bx + v * 90, by - 2, 6, 7, 2, 0xFFFFFFFF);
                 }
                 case Settings.Choice<?> c -> {
                     int bx = x + w - 4 - CHOICE_W;
@@ -202,7 +220,64 @@ abstract class Control {
             if (dragging && setting instanceof Settings.Slider d) d.set(d.min + Math.clamp((mx - knobX()) / 96, 0, 1) * (d.max - d.min));
         }
 
-        @Override String tip() { return setting.help + " Right-click to reset."; }
+        @Override boolean resets() { return true; }
+
+        @Override String tip() { return setting.help + RESET; }
+    }
+
+    /** A little screen with a spot at each edge to click on. */
+    static final class Picker extends Control {
+        static final int HEIGHT = 50;
+        private static final int W = 78, H = 42, CELL_W = 26, CELL_H = 14;
+
+        final Settings.Choice<Settings.Spot> setting;
+        private final BooleanSupplier used;
+
+        Picker(Settings.Choice<Settings.Spot> setting, BooleanSupplier used) {
+            this.setting = setting;
+            this.used = used;
+        }
+
+        int spotX(Settings.Spot s) { return x + w - W - 4 + s.col * CELL_W; }
+
+        int spotY(Settings.Spot s) { return y + 4 + s.row * CELL_H; }
+
+        private boolean on(Settings.Spot s, double mx, double my) {
+            return mx >= spotX(s) && mx < spotX(s) + CELL_W && my >= spotY(s) && my < spotY(s) + CELL_H;
+        }
+
+        @Override
+        void draw(GuiGraphicsExtractor g, Font f, int mx, int my) {
+            Ui.card(g, x, y, w, h, 3, Ui.mix(Ui.CARD, Ui.CARD_HOVER, glow(over(mx, my))), Ui.LINE);
+            g.text(f, Ui.fit(f, setting.name, w - W - 20), x + 8, y + 14, Ui.TEXT, false);
+            float s = state(used.getAsBoolean());
+            int accent = Ui.mix(Ui.MUTED, Ui.accent(), s);
+            g.text(f, Ui.fit(f, setting.get().toString(), w - W - 20), x + 8, y + 27, accent, false);
+            Ui.card(g, x + w - W - 4, y + 4, W, H, 3, 0xFF11151B, 0xFF3A4352);
+            for (Settings.Spot p : setting.options) {
+                boolean chosen = p == setting.get(), hover = on(p, mx, my);
+                Ui.round(g, spotX(p) + 5, spotY(p) + 4, CELL_W - 10, CELL_H - 8, 2, chosen ? accent : hover ? Ui.MUTED : 0xFF2A313D);
+            }
+        }
+
+        @Override
+        boolean click(double mx, double my, int button) {
+            if (button == InputConstants.MOUSE_BUTTON_RIGHT) {
+                setting.reset();
+                Ui.clickSound();
+                return true;
+            }
+            for (Settings.Spot p : setting.options)
+                if (on(p, mx, my)) {
+                    setting.set(p);
+                    Ui.clickSound();
+                }
+            return true;
+        }
+
+        @Override boolean resets() { return true; }
+
+        @Override String tip() { return setting.help + RESET; }
     }
 
     /** Whole number with a slider, for build sizes. */
@@ -226,9 +301,9 @@ abstract class Control {
             g.text(f, label, x + 6, y + 4, Ui.MUTED, false);
             String s = String.valueOf(get.getAsInt());
             g.text(f, s, x + w - 6 - f.width(s), y + 4, Ui.TEXT, false);
-            float v = (float) (get.getAsInt() - min) / (max - min);
+            float v = slid((double) (get.getAsInt() - min) / (max - min));
             Ui.bar(g, x + 6, y + h - 7, w - 12, 3, v, Ui.accent());
-            Ui.round(g, x + 6 + Math.round(v * (w - 18)), y + h - 9, 6, 7, 2, 0xFFFFFFFF);
+            knob(g, x + 6 + v * (w - 18), y + h - 9, 6, 7, 2, 0xFFFFFFFF);
         }
 
         @Override

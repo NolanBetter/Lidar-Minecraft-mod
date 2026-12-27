@@ -7,6 +7,7 @@ A mining, travel and building bot for Minecraft **26.3** (Fabric). It works like
 - **Build**: walls, rooms, towers, domes, stairs and more from blocks in your inventory, or schematics (`.schem`, `.litematic`, `.nbt`).
 - **Stay alive**: keeps away from lava, long drops and mobs, fights what gets too close, uses a shield, eats, heals, and as a last resort leaves the world before you die.
 - **PvP help**: swaps between anchors and glowstone, picks the next totem, your sword or food, equips totems with a right-click, and hides explosion and totem particles. This was the separate mod *Respawn Anchor Help*.
+- **FPS counter**: pick one of eight spots at the edge of the screen on the *Display* page. It makes room for boss bars, effect icons and the status panel.
 - **See the plan**: the route, the blocks it will dig (red) or place (blue), the ores and the mobs it is avoiding are drawn in the world.
 
 ![The Mine page](docs/menu.png)
@@ -46,6 +47,7 @@ Change them under Options, Controls. Pressing a movement key also pauses the bot
 - Save a place named `Home` and set *When inventory is full* to *Go home* to have it walk back by itself.
 - It won't dig through planks, glass, bricks and other blocks people build with. Turn that off under *Movement*.
 - Left-click changes a setting, right-click puts it back to normal.
+- With [Mod Menu](https://modrinth.com/mod/modmenu), the settings also open from the mod list, even on the title screen.
 - Schematics go in the `schematics` folder inside your Minecraft folder, the same one Litematica uses. The Build page has a button that opens it.
 - Settings are saved in `config/burrow.json`.
 - It lowers the risk of dying a lot, but it can't remove it. Lag, a creeper from behind or another player can still get you.

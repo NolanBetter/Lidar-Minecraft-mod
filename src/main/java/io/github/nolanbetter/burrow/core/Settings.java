@@ -33,6 +33,12 @@ public final class Settings {
             case TOP_LEFT -> "Top left"; case TOP_RIGHT -> "Top right";
             case BOTTOM_LEFT -> "Bottom left"; case BOTTOM_RIGHT -> "Bottom right"; }; } }
 
+    /** A place at the edge of the screen: column and row, each from 0 to 2. */
+    public enum Spot { TOP_LEFT(0, 0), TOP_CENTER(1, 0), TOP_RIGHT(2, 0), MIDDLE_LEFT(0, 1), MIDDLE_RIGHT(2, 1), BOTTOM_LEFT(0, 2), BOTTOM_CENTER(1, 2), BOTTOM_RIGHT(2, 2);
+        public final int col, row;
+        Spot(int col, int row) { this.col = col; this.row = row; }
+        @Override public String toString() { return name().charAt(0) + name().substring(1).toLowerCase(java.util.Locale.ROOT).replace('_', ' '); } }
+
     public enum Accent { AMBER(0xFFB347), DIAMOND(0x4EE6D8), EMERALD(0x4ADE80), AMETHYST(0xB48CFF), REDSTONE(0xFF6B6B);
         public final int rgb;
         Accent(int rgb) { this.rgb = rgb; }
@@ -183,6 +189,8 @@ public final class Settings {
     public final Toggle hideTotems = toggle("hideTotems", "Hide totem particles", true, "Leaves the animation and the sound alone.");
 
     { group("Display"); }
+    public final Toggle fps = toggle("fps", "FPS counter", true, "Shows your frames per second while you play.");
+    public final Choice<Spot> fpsSpot = choice("fpsSpot", "FPS position", Spot.TOP_RIGHT, "Click a spot on the little screen to put the counter there.");
     public final Toggle showPath = toggle("showPath", "Show route", true, "Draws where it is going, what it will mine and what it will place.");
     public final Toggle showOres = toggle("showOres", "Highlight ores", true, "Outlines the ores it knows about.");
     public final Toggle showMobs = toggle("showMobs", "Mark dangerous mobs", true, "Draws a ring around mobs it is avoiding.");
@@ -192,7 +200,7 @@ public final class Settings {
     public final Choice<Accent> accent = choice("accent", "Colour", Accent.AMBER, "Used for the menu, the panel and the route.");
 
     { group("Updates"); }
-    public final Toggle autoUpdate = toggle("autoUpdate", "Update automatically", true, "Gets new versions from GitHub when the game starts. They load on the next start.");
+    public final Toggle autoUpdate = toggle("autoUpdate", "Update automatically", true, "Gets new versions when the game starts. They load next time.");
 
     public final Set<Ore> ores = EnumSet.of(Ore.DIAMOND, Ore.IRON, Ore.GOLD, Ore.COAL);
     /** Extra block ids to mine, such as minecraft:obsidian. */

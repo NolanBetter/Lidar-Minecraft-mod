@@ -10,6 +10,13 @@ repositories {
 	mavenCentral()
 }
 
+// The two interfaces of Mod Menu that this uses, only to compile against. They are not in the jar.
+sourceSets {
+	modmenuApi
+	main { compileClasspath += sourceSets.modmenuApi.output }
+}
+configurations { modmenuApiCompileClasspath.extendsFrom(compileClasspath) }
+
 dependencies {
 	minecraft "com.mojang:minecraft:${minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${loader_version}"

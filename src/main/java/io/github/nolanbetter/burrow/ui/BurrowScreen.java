@@ -23,6 +23,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
@@ -46,6 +47,8 @@ public final class BurrowScreen extends Screen {
     private static int buildW = 7, buildH = 5, buildL = 7, lift;
     private static Block material = Blocks.COBBLESTONE;
 
+    /** Where to go back to, such as Mod Menu's list. Null when opened with the key while playing. */
+    private final Screen parent;
     private final Bot bot = Burrow.bot();
     private final Settings settings = Burrow.settings();
     private final List<Control> controls = new ArrayList<>();
@@ -57,7 +60,12 @@ public final class BurrowScreen extends Screen {
     private String notice = "";
     private int ticks;
 
-    public BurrowScreen() { super(Component.literal("Burrow")); }
+    public BurrowScreen() { this((Screen) null); }
+
+    public BurrowScreen(Screen parent) {
+        super(Component.literal("Burrow"));
+        this.parent = parent;
+    }
 
     /** Opens on a given page: a task or the name of a settings group. */
     public BurrowScreen(String open) {
@@ -71,13 +79,24 @@ public final class BurrowScreen extends Screen {
         panelH = Math.min(height - 16, 300);
         left = (width - panelW) / 2;
         top = (height - panelH) / 2;
+        if (TASKS.contains(page) && !playing()) page = "Mining";
         countOres();
         build();
     }
 
-    @Override public boolean isPauseScreen() { return false; }
+    /** Without a world there are only settings to change. */
+    private static boolean playing() { return Minecraft.getInstance().player != null; }
 
-    @Override public boolean isInGameUi() { return true; }
+    private static List<String> tasks() { return playing() ? TASKS : List.of(); }
+
+    @Override public boolean isPauseScreen() { return parent != null; }
+
+    @Override public boolean isInGameUi() { return playing(); }
+
+    @Override public void onClose() { minecraft.gui.setScreen(parent); }
+
+    /** Back to the game, wherever this was opened from. */
+    private void play() { minecraft.gui.setScreen(null); }
 
     @Override
     public void tick() {
@@ -88,6 +107,7 @@ public final class BurrowScreen extends Screen {
     public void removed() { Burrow.save(); }
 
     private void countOres() {
+        if (!playing()) return;
         Map<String, Integer> n = new HashMap<>();
         for (List<OreScanner.Found> l : bot.scanner.found()) for (OreScanner.Found f : l) if (bot.scanner.known(f.pos())) n.merge(f.kind().label(), 1, Integer::sum);
         nearby = n;
@@ -136,8 +156,10 @@ public final class BurrowScreen extends Screen {
 
     private int options(List<Settings.Setting<?>> list, int y) {
         for (Settings.Setting<?> s : list) {
-            add(new Control.Option(s), 0, y, inner(), 22);
-            y += 25;
+            boolean spot = s == settings.fpsSpot;
+            int h = spot ? Control.Picker.HEIGHT : 22;
+            add(spot ? new Control.Picker(settings.fpsSpot, settings.fps::on) : new Control.Option(s), 0, y, inner(), h);
+            y += h + 3;
         }
         return y;
     }
@@ -164,6 +186,20 @@ public final class BurrowScreen extends Screen {
         for (Control c : controls)
             if (c instanceof Control.Option o && o.setting == setting && c.y >= scroll && c.y + c.h <= scroll + viewH())
                 return new int[]{left + SIDE + PAD + c.x + c.w - 20, top + HEAD + c.y + c.h / 2 - (int) scroll};
+        return null;
+    }
+
+    /** Where to click to open a page. */
+    public int[] tab(String page) {
+        for (Tab t : tabs()) if (t.name.equals(page)) return new int[]{left + SIDE / 2, t.y + row() / 2};
+        return null;
+    }
+
+    /** Where to click to put the FPS counter in a spot, or null if the little screen isn't in view. */
+    public int[] find(Settings.Spot spot) {
+        for (Control c : controls)
+            if (c instanceof Control.Picker p && c.y >= scroll && c.y + c.h <= scroll + viewH())
+                return new int[]{left + SIDE + PAD + p.spotX(spot) + 13, top + HEAD + p.spotY(spot) + 7 - (int) scroll};
         return null;
     }
 
@@ -319,23 +355,25 @@ public final class BurrowScreen extends Screen {
 
     private void preview(Blueprint b) {
         Burrow.preview(new Preview(b, lift));
-        onClose();
+        play();
     }
 
     private void start(io.github.nolanbetter.burrow.bot.Job job) {
         bot.start(job);
-        onClose();
+        play();
     }
 
     // ---- drawing ----
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float a) {
+        Ui.frame();
+        if (!playing() && page.equals("Display")) Hud.fps(g, minecraft, settings); // the game itself draws it in a world
         float in = Math.min(1, (System.currentTimeMillis() - opened) / 160F);
         int slide = Math.round((1 - in) * (1 - in) * 14);
         g.pose().pushMatrix();
         g.pose().translate(0, slide);
-        scroll += (scrollTarget - scroll) * 0.35;
+        scroll = Ui.follow(scroll, scrollTarget, 40);
         if (Math.abs(scrollTarget - scroll) < 0.5) scroll = scrollTarget;
 
         Ui.card(g, left, top, panelW, panelH, 4, Ui.WINDOW, 0xFF303846);
@@ -394,7 +432,7 @@ public final class BurrowScreen extends Screen {
     private List<Tab> tabs() {
         List<Tab> out = new ArrayList<>();
         int y = top + 28, row = row();
-        for (String s : TASKS) {
+        for (String s : tasks()) {
             out.add(new Tab(s, y));
             y += row;
         }
@@ -407,14 +445,14 @@ public final class BurrowScreen extends Screen {
     }
 
     /** Height of a line in the side bar. Shrinks so that everything fits on a small screen. */
-    private int row() { return Math.min(18, (panelH - 32) / (TASKS.size() + 1 + settings.groups.size())); }
+    private int row() { return Math.min(18, (panelH - 32) / (tasks().size() + 1 + settings.groups.size())); }
 
     private void side(GuiGraphicsExtractor g, int mx, int my) {
         Ui.round(g, left + 10, top + 11, 8, 8, 2, Ui.accent());
         Ui.round(g, left + 12, top + 14, 4, 5, 1, Ui.SIDE);
         g.text(font, "Burrow", left + 23, top + 12, Ui.TEXT, false);
         int h = row() - 1;
-        g.text(font, "Settings", left + 11, top + 28 + TASKS.size() * row() + (h - 7) / 2, 0xFF5B6473, false);
+        g.text(font, "Settings", left + 11, top + 28 + tasks().size() * row() + (h - 7) / 2, 0xFF5B6473, false);
         for (Tab t : tabs()) {
             boolean on = t.name.equals(page), hover = overTab(t, mx, my);
             if (on) Ui.round(g, left + 5, t.y, SIDE - 9, h, 3, Ui.mix(Ui.SIDE, Ui.accent(), 0.22F));
@@ -434,9 +472,11 @@ public final class BurrowScreen extends Screen {
             out.add(new Action("Stop", false, () -> bot.stop("Stopped")));
             if (bot.paused()) out.add(new Action("Continue", true, () -> {
                 bot.resume();
-                onClose();
+                play();
             }));
             else out.add(new Action("Pause", true, () -> bot.pause("Paused")));
+        } else if (parent != null && !TASKS.contains(page)) {
+            out.add(new Action("Done", true, this::onClose));
         } else if (page.equals("Build")) {
             out.add(new Action("Place it", true, () -> preview(Blueprint.shape(shape, buildW, buildH, buildL, material))));
         } else if (!page.equals("Go to") && !page.equals("Updates") && (!settings.ores.isEmpty() || !settings.extraBlocks.isEmpty())) {
@@ -460,10 +500,11 @@ public final class BurrowScreen extends Screen {
         }
         int room = right - x - 4;
         if (tip == null) {
-            g.text(font, Ui.fit(font, bot.status(), room), x, y + 13, Ui.MUTED, false);
+            g.text(font, Ui.fit(font, playing() ? bot.status() : "Changes are saved by themselves", room), x, y + 13, Ui.MUTED, false);
             return;
         }
         var lines = font.split(Component.literal(tip), room);
+        if (lines.size() > 2 && tip.endsWith(Control.RESET)) lines = font.split(Component.literal(tip.substring(0, tip.length() - Control.RESET.length())), room);
         int ty = y + (lines.size() > 1 ? 7 : 13);
         for (int i = 0; i < Math.min(2, lines.size()); i++) g.text(font, lines.get(i), x, ty + i * 10, Ui.MUTED, false);
     }
@@ -497,7 +538,7 @@ public final class BurrowScreen extends Screen {
         double vx = mx - cx, vy = my - cy + scroll;
         for (Control c : List.copyOf(controls)) {
             if (!c.over(vx, vy)) continue;
-            if (!main && !(c instanceof Control.Option)) return true; // the right button only resets settings
+            if (!main && !c.resets()) return true; // the right button only resets settings
             if (c instanceof Control.Field f) {
                 setFocused(f.box);
                 f.press(new MouseButtonEvent(vx, vy, e.buttonInfo()), twice);

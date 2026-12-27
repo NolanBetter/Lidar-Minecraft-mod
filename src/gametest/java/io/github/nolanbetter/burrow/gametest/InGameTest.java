@@ -1,5 +1,10 @@
 package io.github.nolanbetter.burrow.gametest;
 
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.gui.screens.Screen;
+import java.util.ArrayList;
 import com.mojang.authlib.GameProfile;
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.nolanbetter.burrow.Burrow;
@@ -91,6 +96,7 @@ public final class InGameTest implements FabricClientGameTest {
         scenes.put("keys", this::keys);
         scenes.put("clicks", this::clicks);
         scenes.put("pvp", this::pvp);
+        scenes.put("fps", this::fps);
         scenes.put("menu", this::menu);
         scenes.put("leave", this::leave); // last, because it ends the connection
         String seed = System.getenv("BURROW_WILD");
@@ -99,7 +105,17 @@ public final class InGameTest implements FabricClientGameTest {
             return;
         }
         String only = System.getenv("BURROW_TESTS");
-        List<String> wanted = only == null || only.isBlank() ? List.copyOf(scenes.keySet()) : List.of(only.split(","));
+        List<String> wanted = new ArrayList<>(only == null || only.isBlank() ? List.copyOf(scenes.keySet()) : List.of(only.split(",")));
+        if (wanted.remove("title") || only == null || only.isBlank()) {
+            try {
+                title();
+                results.put("title", "ok");
+            } catch (AssertionError e) {
+                game.takeScreenshot("failed-title");
+                results.put("title", "FAILED: " + e.getMessage());
+            }
+            System.out.println("SCENE title " + results.get("title"));
+        }
         if (System.getenv("BURROW_SERVER") != null) {
             try (TestDedicatedServerContext w = context.worldBuilder().createServer(); TestDedicatedServerConnection c = w.connect()) {
                 server = w;
@@ -614,13 +630,12 @@ public final class InGameTest implements FabricClientGameTest {
     }
 
     /** Clicks near the right end of a setting on the open page. */
-    private void mouse(Settings.Setting<?> setting, int button) {
-        double[] at = game.computeOnClient(mc -> {
-            int[] p = ((BurrowScreen) mc.gui.screen()).find(setting);
-            double scale = mc.getWindow().getGuiScale();
-            return new double[]{p[0] * scale, p[1] * scale};
-        });
-        game.getInput().setCursorPos(at[0], at[1]);
+    private void mouse(Settings.Setting<?> setting, int button) { click(game.computeOnClient(mc -> ((BurrowScreen) mc.gui.screen()).find(setting)), button); }
+
+    private void click(int[] at, int button) {
+        check(at != null, "it is not in view");
+        double scale = game.computeOnClient(mc -> (double) mc.getWindow().getGuiScale());
+        game.getInput().setCursorPos(at[0] * scale, at[1] * scale);
         game.waitTick();
         game.getInput().pressMouse(button);
         game.waitTicks(2);
@@ -636,6 +651,105 @@ public final class InGameTest implements FabricClientGameTest {
         game.takeScreenshot("left");
         check(game.computeOnClient(mc -> mc.gui.screen() instanceof DisconnectedScreen), "no explanation on screen");
         System.out.println("SCENE leave got out");
+    }
+
+    /** Before any world is loaded: opens the settings the way Mod Menu does, or directly if it isn't there. */
+    private void title() {
+        Settings all = Burrow.settings();
+        game.setScreen(() -> new BurrowScreen("Mine")); // the last page used while playing is remembered
+        game.waitTicks(2);
+        boolean list = FabricLoader.getInstance().isModLoaded("modmenu");
+        game.setScreen(() -> list ? modList() : new TitleScreen());
+        game.waitTicks(20);
+        Screen before = game.computeOnClient(mc -> mc.gui.screen());
+        if (list) {
+            game.getInput().setCursorPos(60, 130);
+            game.waitTicks(3);
+            game.takeScreenshot("mod-menu");
+            game.runOnClient(mc -> {
+                try {
+                    check((boolean) before.getClass().getMethod("getModHasConfigScreen", String.class).invoke(before, "burrow"), "Mod Menu offers no settings for Burrow");
+                    before.getClass().getMethod("safelyOpenConfigScreen", String.class).invoke(before, "burrow");
+                } catch (ReflectiveOperationException e) {
+                    throw new AssertionError(e);
+                }
+            });
+        } else {
+            game.setScreen(() -> new BurrowScreen(before));
+        }
+        game.waitTicks(12);
+        check(game.computeOnClient(mc -> mc.gui.screen() instanceof BurrowScreen && mc.player == null), "the settings did not open");
+        game.takeScreenshot("title-mining");
+        mouse(all.xray, InputConstants.MOUSE_BUTTON_LEFT);
+        check(!all.xray.on(), "a click did not switch it off");
+        game.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
+        for (int i = 0; i < 9; i++) game.takeScreenshot("switch-" + i); // on its way back on
+        check(all.xray.on(), "a click did not switch it on");
+        mouse(all.xray, InputConstants.MOUSE_BUTTON_LEFT);
+        for (String page : all.groups.keySet()) {
+            game.runOnClient(mc -> {
+                BurrowScreen b = (BurrowScreen) mc.gui.screen();
+                int[] at = b.tab(page);
+                b.mouseClicked(new MouseButtonEvent(at[0], at[1], new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0)), false);
+            });
+            game.waitTicks(6);
+            if (page.equals("Display") || page.equals("Updates")) game.takeScreenshot("title-" + page.toLowerCase());
+        }
+        game.getInput().pressKey(InputConstants.KEY_ESCAPE);
+        game.waitTicks(3);
+        check(game.computeOnClient(mc -> mc.gui.screen() == before), "Escape did not go back");
+        Settings saved = new Settings();
+        try {
+            saved.load(FabricLoader.getInstance().getConfigDir().resolve("burrow.json"));
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+        check(!saved.xray.on(), "the change was not saved");
+        all.xray.reset();
+        game.setScreen(TitleScreen::new);
+        game.waitTicks(5);
+    }
+
+    private static Screen modList() {
+        try {
+            return (Screen) Class.forName("com.terraformersmc.modmenu.gui.ModsScreen").getConstructor(Screen.class).newInstance(new TitleScreen());
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** Puts the counter in every spot by clicking, once alone and once with everything else that can be in the way. */
+    private void fps() {
+        Settings all = Burrow.settings();
+        for (boolean busy : new boolean[]{false, true}) {
+            if (busy) {
+                for (String e : List.of("speed", "strength", "poison")) command("effect give @a " + e + " 60 0");
+                for (int i = 1; i < 3; i++) {
+                    command("bossbar add burrow:test" + i + " \"Boss " + i + "\"");
+                    command("bossbar set burrow:test" + i + " players @a");
+                }
+                begin(new TravelJob("far off", 400, G, 0));
+            }
+            for (Settings.Spot spot : Settings.Spot.values()) {
+                game.setScreen(() -> new BurrowScreen("Display"));
+                game.waitTicks(4);
+                click(game.computeOnClient(mc -> ((BurrowScreen) mc.gui.screen()).find(spot)), InputConstants.MOUSE_BUTTON_LEFT);
+                check(all.fpsSpot.get() == spot, "clicked " + spot + " but got " + all.fpsSpot.get());
+                if (!busy && spot == Settings.Spot.BOTTOM_LEFT) {
+                    game.waitTicks(15);
+                    game.takeScreenshot("fps-menu");
+                }
+                game.setScreen(() -> null);
+                if (spot.row != 1 && busy) all.hudCorner.set(Settings.Corner.values()[(spot.row == 0 ? 0 : 2) + (spot.col == 2 ? 1 : 0)]);
+                game.waitTicks(4);
+                game.takeScreenshot("fps-" + (busy ? "busy-" : "") + spot.name().toLowerCase().replace('_', '-'));
+            }
+        }
+        for (int i = 1; i < 3; i++) command("bossbar remove burrow:test" + i);
+        Burrow.bot().stop("done");
+        all.fpsSpot.reset();
+        all.hudCorner.reset();
+        lowest = 20;
     }
 
     private void menu() {

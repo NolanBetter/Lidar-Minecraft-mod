@@ -8,7 +8,10 @@
 	"license": "MIT",
 	"icon": "assets/burrow/icon.png",
 	"environment": "client",
-	"entrypoints": { "client": ["io.github.nolanbetter.burrow.Burrow"] },
+	"entrypoints": {
+		"client": ["io.github.nolanbetter.burrow.Burrow"],
+		"modmenu": ["io.github.nolanbetter.burrow.ui.ModMenuPage"]
+	},
 	"mixins": ["burrow.mixins.json"],
 	"depends": {
 		"fabricloader": ">=${loader}",

@@ -12,7 +12,27 @@ final class Ui {
     static final int WINDOW = 0xF2111419, SIDE = 0xFF0C0E12, CARD = 0xFF1B2028, CARD_HOVER = 0xFF252C37, LINE = 0xFF2A313D;
     static final int TEXT = 0xFFECEEF2, MUTED = 0xFF98A2B3, DARK_TEXT = 0xFF101318, BAD = 0xFFFF7A7A, GOOD = 0xFF6EE7A0;
 
+    /** Milliseconds since the frame before, so that transitions take as long at 1000 FPS as at 30. */
+    private static float frame;
+    private static long drawn;
+
     private Ui() {}
+
+    /** Call once at the start of each frame. */
+    static void frame() {
+        long now = System.nanoTime();
+        frame = Math.min(50, (now - drawn) / 1e6F);
+        drawn = now;
+    }
+
+    /** Moves v towards 1 or 0. The whole way takes the given time. */
+    static float fade(float v, boolean up, float millis) { return Math.clamp(v + (up ? frame : -frame) / millis, 0, 1); }
+
+    /** Moves v quickly towards the target, slowing down at the end. */
+    static double follow(double v, double target, float millis) { return target + (v - target) * Math.exp(-frame / millis); }
+
+    /** Starts and ends gently. */
+    static float ease(float t) { return t * t * (3 - 2 * t); }
 
     static int accent() { return 0xFF000000 | Burrow.settings().accent.get().rgb; }
 

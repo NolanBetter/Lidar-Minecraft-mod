@@ -82,6 +82,10 @@ public final class InGameTest implements FabricClientGameTest {
         scenes.put("mine", this::mine);
         scenes.put("lava", this::lava);
         scenes.put("zombies", this::zombies);
+        scenes.put("swarm", this::swarm);
+        scenes.put("cave", this::cave);
+        scenes.put("pit", this::pit);
+        scenes.put("cornered", this::cornered);
         scenes.put("skeletons", this::skeletons);
         scenes.put("creeper", this::creeper);
         scenes.put("tunnel", this::tunnel);
@@ -225,6 +229,91 @@ public final class InGameTest implements FabricClientGameTest {
         until(1500);
         check(at(40, G, 0, 2.5), "did not arrive: " + where());
         check(lowest > 10, "health fell to " + lowest);
+    }
+
+    /** Zombies from all sides. */
+    private void swarm() {
+        command("time set midnight");
+        command("difficulty hard");
+        gear();
+        settings(s -> s.leaveAt.set(0.0));
+        for (int i = 0; i < 6; i++) summon("zombie", (int) Math.round(6 * Math.cos(i * Math.PI / 3)), G, (int) Math.round(6 * Math.sin(i * Math.PI / 3)));
+        run(new TravelJob("far off", 40, G, 0), 1800);
+        command("difficulty normal");
+        check(at(40, G, 0, 2.5), "did not arrive: " + where() + ", lowest health " + lowest);
+        check(lowest > 6, "health fell to " + lowest);
+    }
+
+    /** At the bottom of a hole one block wide, with zombies dropping in from a cave above. */
+    private void pit() {
+        command("time set midnight");
+        command("difficulty hard");
+        rock();
+        fill(9, G + 6, -3, 15, G + 8, 3, "air");
+        fill(12, G + 3, 0, 12, G + 6, 0, "air");
+        ore(16, G + 1, 0, "diamond_ore");
+        gear();
+        settings(s -> {
+            s.leaveAt.set(0.0);
+            s.tunnel.set(false);
+        });
+        command("tp @a 12.5 " + (G + 3) + " 0.5");
+        for (int[] at : new int[][]{{10, 0}, {14, 0}, {12, 2}, {12, -2}, {10, 2}, {14, -2}}) summon("zombie", at[0], G + 6, at[1]);
+        run(new MineJob(), 1800);
+        command("difficulty normal");
+        check(count(Items.DIAMOND) == 1, "diamonds: " + count(Items.DIAMOND) + ", lowest health " + lowest);
+        check(lowest > 6, "health fell to " + lowest);
+    }
+
+    /** Nearly dead in a narrow tunnel, with zombies coming after the player. */
+    private void cornered() {
+        command("time set midnight");
+        command("difficulty hard");
+        rock();
+        fill(5, G + 1, 0, 18, G + 2, 0, "air");
+        gear();
+        settings(s -> s.leaveAt.set(0.0));
+        command("tp @a 16.5 " + (G + 1) + " 0.5");
+        for (int x = 6; x < 10; x++) summon("zombie", x, G + 1, 0);
+        command("damage @p 13");
+        game.waitTicks(3);
+        begin(new TravelJob("the other side", 40, G, 0));
+        boolean[] seen = new boolean[1];
+        for (int i = 0; i < 1500 && game.computeOnClient(mc -> Burrow.bot().job() != null); i++) {
+            game.waitTick();
+            boolean closing = game.computeOnClient(mc -> {
+                lowest = Math.min(lowest, mc.player.getHealth());
+                return Burrow.bot().status().startsWith("Closing");
+            });
+            if (closing && !seen[0]) System.out.println("  closing after " + i + " ticks" + game.computeOnClient(mc -> mobs(mc)));
+            seen[0] |= closing;
+            if (i == 150) game.takeScreenshot("cornered");
+            if (i % 40 == 0) System.out.println("  tick " + i + " " + game.computeOnClient(mc -> Burrow.bot().describe() + mobs(mc)));
+        }
+        command("difficulty normal");
+        check(at(40, G, 0, 2.5), "did not arrive: " + where());
+        check(seen[0], "never closed the tunnel");
+        check(lowest > 4, "health fell to " + lowest);
+    }
+
+    /** Zombies in a small cave with nowhere to run. */
+    private void cave() {
+        command("time set midnight");
+        command("difficulty hard");
+        rock();
+        fill(9, G + 1, -3, 15, G + 3, 3, "air");
+        ore(12, G + 1, 6, "diamond_ore");
+        gear();
+        settings(s -> {
+            s.leaveAt.set(0.0);
+            s.tunnel.set(false);
+        });
+        command("tp @a 12.5 " + (G + 1) + " 0.5");
+        for (int[] at : new int[][]{{9, -3}, {15, -3}, {9, 3}, {15, 3}}) summon("zombie", at[0], G + 1, at[1]);
+        run(new MineJob(), 1800);
+        command("difficulty normal");
+        check(count(Items.DIAMOND) == 1, "diamonds: " + count(Items.DIAMOND) + ", lowest health " + lowest);
+        check(lowest > 6, "health fell to " + lowest);
     }
 
     private void skeletons() {
@@ -855,7 +944,8 @@ public final class InGameTest implements FabricClientGameTest {
         game.getInput().releaseMouse(InputConstants.MOUSE_BUTTON_LEFT);
         game.waitTicks(4);
         double[] now = game.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).find(0, 0));
-        check(Math.abs(now[0] - was[0] + 30) <= 2 && Math.abs(now[1] - was[1] - 20) <= 2, "dragged from " + was[0] + " " + was[1] + " to " + now[0] + " " + now[1]);
+        double scale = game.computeOnClient(mc -> (double) mc.getWindow().getGuiScale());
+        check(Math.abs(now[0] - was[0] + 90 / scale) <= 2 && Math.abs(now[1] - was[1] - 60 / scale) <= 2, "dragged from " + was[0] + " " + was[1] + " to " + now[0] + " " + now[1]);
         check(game.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).find("Go")) == null, "dragging picked a spot");
         game.getInput().scroll(4);
         game.waitTicks(20);
@@ -1017,8 +1107,10 @@ public final class InGameTest implements FabricClientGameTest {
                 command(in + "forceload add 0 0");
                 command(in + "fill -1 " + (y - 1) + " -1 2 " + (y - 1) + " 2 " + (nether ? "netherrack" : "deepslate"));
                 command(in + "fill -1 " + y + " -1 2 " + (y + 2) + " 2 air");
+                command("gamemode creative @a"); // nothing may happen before the bot is in charge
                 command(in + "tp @a 0.5 " + y + " 0.5");
                 game.waitTicks(100);
+                command("gamemode survival @a");
                 settings(s -> {
                     s.ores.clear();
                     s.ores.addAll(nether ? List.of(Ore.DEBRIS, Ore.QUARTZ, Ore.NETHER_GOLD) : List.of(Ore.DIAMOND, Ore.GOLD, Ore.REDSTONE));
@@ -1045,7 +1137,7 @@ public final class InGameTest implements FabricClientGameTest {
                     System.out.println("  wild " + i + " " + where() + " " + game.computeOnClient(mc -> Burrow.bot().job() == null ? "" : Burrow.bot().job().counts().toString()));
                     game.takeScreenshot("wild-" + i);
                 }
-                if (i % TRACE == 0) System.out.println("  tick " + i + " " + game.computeOnClient(mc -> Burrow.bot().describe()));
+                if (i % TRACE == 0) System.out.println("  tick " + i + " " + game.computeOnClient(mc -> Burrow.bot().describe() + mobs(mc)));
                 last = now;
                 if (now.equals("gone") || now.equals("ended") || now.equals("paused")) {
                     game.takeScreenshot("wild-end");
@@ -1057,6 +1149,16 @@ public final class InGameTest implements FabricClientGameTest {
     }
 
     // ---- helpers ----
+
+    /** The hostile mobs next to the player and how far off they are in each direction. */
+    private static String mobs(Minecraft mc) {
+        if (mc.player == null) return "";
+        StringBuilder out = new StringBuilder(" | shield " + mc.player.isBlocking() + " strength " + Math.round(mc.player.getAttackStrengthScale(0.5F) * 100) + " |");
+        for (var e : Burrow.bot().guardian.hostiles())
+            if (e.distanceTo(mc.player) < 6) out.append(String.format(java.util.Locale.ROOT, " %s%s %.1f %.1f %.1f %s,", e == Burrow.bot().guardian.target() ? "*" : "", e.getName().getString(),
+                    e.getX() - mc.player.getX(), e.getY() - mc.player.getY(), e.getZ() - mc.player.getZ(), mc.player.hasLineOfSight(e) ? Math.round(e.getHealth()) + "hp" : "hidden"));
+        return out.toString();
+    }
 
     private void reset() {
         game.runOnClient(mc -> {

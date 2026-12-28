@@ -138,6 +138,8 @@ final class Navigator {
     /** Re-plans around a mob that has moved onto the route, without stopping. */
     private void reactToMobs() {
         if (++dangerCheck % 20 != 0 || search != null || walker.step() == null) return;
+        // The new route starts where this step ends, so the step must not need any digging or placing first.
+        if (walker.step().breaks().length > 0 || walker.step().place() != Pos.NONE) return;
         LiveWorld w = bot.live();
         var steps = walker.path().steps();
         double danger = 0;

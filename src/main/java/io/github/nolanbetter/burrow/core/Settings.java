@@ -173,6 +173,7 @@ public final class Settings {
     public final Slider lavaCare = slider("lavaCare", "Stay away from lava", 12, 0, 40, 2, "", "Higher takes longer detours. It never digs next to lava, whatever this is set to.");
     public final Toggle nearWater = toggle("nearWater", "Dig next to water", false, "Allow flooding the tunnel. Lava is never allowed.");
     public final Slider retreatAt = slider("retreatHearts", "Run and heal below", 4, 0, 9, 0.5, " hearts", "Stops working and gets away from mobs until health is back.");
+    public final Toggle wallIn = toggle("wallIn", "Wall in when cornered", true, "Closes a tunnel with cobblestone or dirt when too many mobs come in, and heals in there.");
     public final Slider leaveAt = slider("leaveHearts", "Leave the world below", 2, 0, 6, 0.5, " hearts", "Last resort: disconnects so you can't die. 0 turns this off.");
     public final Toggle totem = toggle("totem", "Hold a totem", true, "Moves a Totem of Undying to your off hand when health is low.");
     public final Toggle yield = toggle("yield", "Pause when I move", true, "Pressing a movement key gives you control back.");

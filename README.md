@@ -5,7 +5,7 @@ A mining, travel and building bot for Minecraft **26.3** (Fabric). It works like
 - **Mine**: tick the ores you want. It works out which one is quickest to reach, digs there, takes the whole vein, picks up the drops and moves on. With nothing in range it digs a branch mine at the best height.
 - **Go to**: type coordinates or pick a waypoint. It walks, jumps, swims, digs, bridges and pillars.
 - **Build**: walls, rooms, towers, domes, stairs and more from blocks in your inventory, or schematics (`.schem`, `.litematic`, `.nbt`).
-- **Stay alive**: keeps away from lava, long drops and mobs, fights what gets too close, uses a shield, eats, heals, and as a last resort leaves the world before you die.
+- **Stay alive**: keeps away from lava, long drops and mobs, fights what gets too close, uses a shield, walls itself in when too many mobs come at once, eats, heals, and as a last resort leaves the world before you die.
 - **PvP help**: swaps between anchors and glowstone, picks the next totem, your sword or food, equips totems with a right-click, and hides explosion and totem particles. This was the separate mod *Respawn Anchor Help*.
 - **Map**: every chunk you have loaded, seen from above, for each world and dimension. It is still there the next time you play. Click a spot to save it as a waypoint or to walk there.
 - **Waypoints**: save where you stand, click on the map or type in X, Y and Z. Each one has a name and a colour, and you choose whether it shows on the map, in the world, both or neither.

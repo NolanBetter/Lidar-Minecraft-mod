@@ -12,6 +12,7 @@ import java.util.Set;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
@@ -31,6 +32,7 @@ import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** Keeps the player alive. Runs before the job every tick and takes over when something is wrong. */
@@ -49,6 +51,8 @@ public final class Guardian {
     private int fleeAge, healTicks, chaseTicks;
     private float healedFrom;
     private LivingEntity target;
+    private BlockPos plug;
+    private int wallTicks, wallRest;
 
     Guardian(Bot bot) {
         this.bot = bot;
@@ -67,7 +71,8 @@ public final class Guardian {
     void reset() {
         healing = eating = false;
         target = null;
-        fleeAge = healTicks = chaseTicks = 0;
+        fleeAge = healTicks = chaseTicks = wallTicks = wallRest = 0;
+        plug = null;
     }
 
     // ---- looking around ----
@@ -126,7 +131,9 @@ public final class Guardian {
             healing = false;
             bot.nav.stop();
         }
+        if (wallRest > 0) wallRest--;
         if (healing && recover(p, hp)) return true;
+        if (crowded(p)) return true;
         if (fight(p)) return true;
         return eat(p, false);
     }
@@ -203,7 +210,9 @@ public final class Guardian {
     private boolean recover(LocalPlayer p, float hp) {
         healTicks++;
         List<LivingEntity> close = hostiles.stream().filter(e -> e.distanceTo(p) < 16 && (sees(e) || e.distanceTo(p) < 6)).toList();
-        if (!close.isEmpty()) {
+        List<BlockPos> gaps = close.isEmpty() ? List.of() : gaps();
+        if (!gaps.isEmpty()) {
+            if (gaps.size() <= 6 && wallIn(p, gaps)) return true;
             if (settings.goldenApples.on() && close.getFirst().distanceTo(p) > 3 && eat(p, true)) return true;
             status = "Running from " + close.getFirst().getName().getString();
             if (fleeAge-- <= 0) {
@@ -227,6 +236,63 @@ public final class Guardian {
 
     private boolean fightBack(LocalPlayer p) {
         return !hostiles.isEmpty() && hostiles.getFirst().distanceTo(p) < 5 && engage(p, hostiles.getFirst());
+    }
+
+    // ---- walling in ----
+
+    /** Three or more on the way into a tunnel is too many to fight in there. Closes it behind the player and carries on. */
+    private boolean crowded(LocalPlayer p) {
+        if (wallRest > 0 || hostiles.size() < 3 || hostiles.get(2).distanceTo(p) > 8) return false;
+        List<BlockPos> gaps = gaps();
+        if (gaps.isEmpty() || gaps.size() > 3 || !wallIn(p, gaps)) return false;
+        if (gaps.size() == 1 && plug == null) wallRest = 300; // that was the last one
+        return true;
+    }
+
+    /** The open spots around the player that something could come in through. */
+    private List<BlockPos> gaps() {
+        BlockPos feet = Walker.block(bot.feet());
+        List<BlockPos> out = new ArrayList<>();
+        for (int y = 0; y < 2; y++) for (Direction d : Direction.Plane.HORIZONTAL) out.add(feet.above(y).relative(d));
+        out.add(feet.above(2));
+        out.add(feet.below());
+        out.removeIf(b -> !Cell.has(bot.live().flags(b.getX(), b.getY(), b.getZ()), Cell.PASS));
+        return out;
+    }
+
+    /** Puts a block into one gap after the other. @return false if there is no time or no room for that */
+    private boolean wallIn(LocalPlayer p, List<BlockPos> gaps) {
+        boolean can = settings.wallIn.on() && settings.place.on() && !p.isInWater() && bot.nav.walker.steady()
+                && bot.body.hands.count(s -> Loadout.BRIDGE.contains(s.getItem())) >= gaps.size()
+                && (plug != null || hostiles.getFirst().distanceTo(p) > gaps.size() * 0.7 + 0.5) && wallTicks < 100;
+        for (BlockPos b : gaps)
+            can &= bot.level().getEntitiesOfClass(LivingEntity.class, new AABB(b), e -> e != p && e.isAlive()).isEmpty();
+        if (!can) {
+            plug = null;
+            wallTicks = Math.max(0, wallTicks - 1);
+            return false;
+        }
+        wallTicks++;
+        status = "Closing the tunnel";
+        bot.nav.stop();
+        BlockPos feet = Walker.block(bot.feet());
+        if (Math.hypot(feet.getX() + 0.5 - p.getX(), feet.getZ() + 0.5 - p.getZ()) > 0.15) bot.body.walkTo(feet.getX() + 0.5, feet.getZ() + 0.5, false);
+        if (plug == null || !gaps.contains(plug)) plug = gaps.stream().min(Comparator.comparingDouble(b -> hostiles.getFirst().distanceToSqr(Vec3.atCenterOf(b)))).orElseThrow();
+        if (!Cell.has(bot.live().flags(plug.getX(), plug.getY(), plug.getZ()), Cell.REPLACEABLE)) {
+            bot.body.mine(plug, bot.loadout(), false); // a torch, most of the time
+            return true;
+        }
+        Body.Result r = bot.body.place(plug, bot.bridgeSlot());
+        if (r == Body.Result.FAILED) {
+            plug = null;
+            return false;
+        }
+        if (r == Body.Result.DONE) {
+            bot.scaffold.add(Pos.pack(plug.getX(), plug.getY(), plug.getZ()));
+            plug = null;
+            wallTicks = 0;
+        }
+        return true;
     }
 
     // ---- fighting ----
@@ -255,7 +321,19 @@ public final class Guardian {
             chaseTicks = 0;
             return false;
         }
-        return engage(p, next);
+        return engage(p, weakest(p, next));
+    }
+
+    /** Of all the mobs that can be hit from here the one that is closest to dying. One less is worth more than several wounded. */
+    private LivingEntity weakest(LocalPlayer p, LivingEntity next) {
+        if (reach(p, next) > p.entityInteractionRange() - 0.1 || next instanceof Creeper) return next;
+        for (LivingEntity e : hostiles)
+            if (e.getHealth() < next.getHealth() && reach(p, e) < p.entityInteractionRange() - 0.1 && sees(e)) next = e;
+        return next;
+    }
+
+    private static double reach(LocalPlayer p, LivingEntity e) {
+        return Math.sqrt(p.getEyePosition().distanceToSqr(closest(e, p.getEyePosition())));
     }
 
     private int lastHurt = -1000;
@@ -263,7 +341,7 @@ public final class Guardian {
     private boolean engage(LocalPlayer p, LivingEntity e) {
         if (e != target) chaseTicks = 0;
         target = e;
-        double d = Math.sqrt(p.getEyePosition().distanceToSqr(closest(e, p.getEyePosition())));
+        double d = reach(p, e);
         status = "Fighting " + e.getName().getString();
         boolean ready = p.getAttackStrengthScale(0.5F) >= 0.93F;
         bot.body.hands.select(weapon());
@@ -293,9 +371,10 @@ public final class Guardian {
         bot.body.lookAt(aim);
         boolean crit = settings.crits.on() && !p.isInWater() && !p.onClimbable();
         if (crit && ready && p.onGround()) bot.body.jump();
-        if (ready && bot.body.facing(aim, 25) && (!crit || !p.onGround() && p.getDeltaMovement().y < 0)) {
+        // With a mob right on top there is no telling where to look, and any swing hits it.
+        if (ready && (d < 1 || bot.body.facing(aim, 25)) && (!crit || !p.onGround() && p.getDeltaMovement().y < 0)) {
             if (!p.isUsingItem()) bot.body.attack(e);
-        } else if (!ready && p.getAttackStrengthScale(0.5F) < 0.7F) {
+        } else if (!ready && p.getAttackStrengthScale(1.5F) < 0.93F) { // down one tick before the next swing
             block(p, e);
         }
         return true;

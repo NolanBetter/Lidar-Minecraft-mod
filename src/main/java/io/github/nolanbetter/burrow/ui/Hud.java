@@ -24,7 +24,8 @@ public final class Hud {
     public static void draw(GuiGraphicsExtractor g, DeltaTracker delta) {
         Minecraft mc = Minecraft.getInstance();
         Bot bot = Burrow.bot();
-        if (bot == null || mc.player == null) return;
+        if (bot == null || mc.player == null || mc.gui.screen() instanceof MapScreen) return;
+        if (bot.settings.markers.on()) Marks.draw(g, mc, bot);
         boolean counter = !mc.debugEntries.isOverlayVisible() && fps(g, mc, bot.settings);
         if (!bot.settings.hud.on() || mc.gui.screen() instanceof BurrowScreen) return;
         Font f = mc.font;

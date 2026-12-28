@@ -70,6 +70,14 @@ final class Ui {
         round(g, x + 1, y + 1, w - 2, h - 2, Math.max(0, r - 1), fill);
     }
 
+    /** The sign of a waypoint: a diamond with its middle at x, y. */
+    static void pin(GuiGraphicsExtractor g, int x, int y, int r, int color) {
+        for (int i = -r - 1; i <= r + 1; i++) g.fill(x - (r + 1 - Math.abs(i)) - 1, y + i, x + r + 2 - Math.abs(i) + 1, y + i + 1, color >>> 24 << 24 | 0x101318);
+        for (int i = -r; i <= r; i++) g.fill(x - (r - Math.abs(i)), y + i, x + r + 1 - Math.abs(i), y + i + 1, i < 0 ? mix(color, color | 0xFFFFFF, 0.25F) : color);
+    }
+
+    static String distance(double blocks) { return blocks < 10000 ? Math.round(blocks) + "m" : Math.round(blocks / 100) / 10.0 + "km"; }
+
     static String fit(Font f, String s, int width) {
         if (f.width(s) <= width) return s;
         return f.plainSubstrByWidth(s, Math.max(0, width - f.width("..."))) + "...";

@@ -123,7 +123,28 @@ public final class Settings {
         void load(JsonElement e) { value = Enum.valueOf(initial.getDeclaringClass(), e.getAsString()); }
     }
 
-    public record Waypoint(String name, String world, String dimension, int x, int y, int z) {}
+    /**
+     * A saved place.
+     *
+     * @param map whether the map shows it
+     * @param marker whether it is marked in the world
+     */
+    public record Waypoint(String name, String world, String dimension, int x, int y, int z, int color, boolean map, boolean marker) {
+        public Waypoint {
+            java.util.Objects.requireNonNull(name);
+            java.util.Objects.requireNonNull(world);
+            java.util.Objects.requireNonNull(dimension);
+        }
+
+        public Waypoint(String name, String world, String dimension, int x, int y, int z) { this(name, world, dimension, x, y, z, COLORS[0], true, true); }
+
+        public Waypoint show(boolean map, boolean marker) { return new Waypoint(name, world, dimension, x, y, z, color, map, marker); }
+
+        public double distance(double px, double py, double pz) { return Math.sqrt((x + 0.5 - px) * (x + 0.5 - px) + (y - py) * (y - py) + (z + 0.5 - pz) * (z + 0.5 - pz)); }
+    }
+
+    /** To choose from for waypoints. */
+    public static final int[] COLORS = {0xFFB347, 0xFF6B6B, 0xFF8AD8, 0xB48CFF, 0x6EA8FF, 0x4EE6D8, 0x4ADE80, 0xF2F4F8};
 
     public final Map<String, List<Setting<?>>> groups = new LinkedHashMap<>();
     private List<Setting<?>> open;
@@ -194,6 +215,8 @@ public final class Settings {
     public final Toggle showPath = toggle("showPath", "Show route", true, "Draws where it is going, what it will mine and what it will place.");
     public final Toggle showOres = toggle("showOres", "Highlight ores", true, "Outlines the ores it knows about.");
     public final Toggle showMobs = toggle("showMobs", "Mark dangerous mobs", true, "Draws a ring around mobs it is avoiding.");
+    public final Toggle markers = toggle("markers", "Waypoints in the world", true, "Marks the ones that have World switched on.");
+    public final Slider markerRange = slider("markerRange", "Show waypoints within", 0, 0, 10000, 250, " blocks", "0 shows them from any distance.");
     public final Toggle throughWalls = toggle("throughWalls", "See through walls", true, "Draw the route and ores even behind blocks.");
     public final Toggle hud = toggle("hud", "Status panel", true, "Shows what it is doing while you play.");
     public final Choice<Corner> hudCorner = choice("hudCorner", "Panel position", Corner.TOP_LEFT, "Which corner of the screen the panel sits in.");
@@ -252,8 +275,25 @@ public final class Settings {
         });
         if (root.has("waypoints")) attempt(() -> {
             waypoints.clear();
-            for (JsonElement e : root.getAsJsonArray("waypoints")) attempt(() -> waypoints.add(new GsonBuilder().create().fromJson(e, Waypoint.class)));
+            for (JsonElement e : root.getAsJsonArray("waypoints")) attempt(() -> waypoints.add(waypoint(e.getAsJsonObject())));
         });
+    }
+
+    /** Before 1.3 they had no colour and nothing to switch on. */
+    private Waypoint waypoint(JsonObject o) {
+        if (!o.has("color")) o.addProperty("color", nextColor());
+        for (String s : List.of("map", "marker")) if (!o.has(s)) o.addProperty(s, true);
+        return new GsonBuilder().create().fromJson(o, Waypoint.class);
+    }
+
+    /** A different one for each new waypoint. */
+    public int nextColor() { return COLORS[waypoints.size() % COLORS.length]; }
+
+    /** Replaces a waypoint in its place in the list, or adds it if old is null. */
+    public void put(Waypoint old, Waypoint now) {
+        int at = waypoints.indexOf(old);
+        if (at < 0) waypoints.add(now);
+        else waypoints.set(at, now);
     }
 
     private static void attempt(Runnable r) {

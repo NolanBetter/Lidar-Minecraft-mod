@@ -47,6 +47,7 @@ public final class WorldOverlay {
             ghosts(Burrow.preview().cells(), eye, s);
             boxes(Burrow.preview().boxes(), eye, s);
         }
+        if (s.markers.on()) for (Settings.Waypoint p : bot.waypointsHere()) if (p.marker() && Marks.near(p, eye, s)) beam(p, eye);
         if (bot.job() == null) return;
         if (s.showOres.on()) ores(bot, eye);
         if (s.ghost.on() && bot.job() instanceof BuildJob b) ghosts(b.cells(), eye, s);
@@ -54,6 +55,15 @@ public final class WorldOverlay {
         if (s.showMobs.on()) mobs(bot, context.deltaTracker().getGameTimeDeltaPartialTick(false));
         BlockPos dig = bot.digging();
         if (dig != null) show(s, Gizmos.cuboid(new AABB(dig).inflate(0.01), GizmoStyle.strokeAndFill(0xFFFFFFFF, 3, 0x30FFFFFF)));
+    }
+
+    /** A thin line into the sky, so that the spot is easy to find once you are close. */
+    private static void beam(Settings.Waypoint p, Vec3 eye) {
+        double away = p.distance(eye.x, eye.y, eye.z);
+        if (away > 400) return;
+        Vec3 foot = new Vec3(p.x() + 0.5, p.y(), p.z() + 0.5);
+        Gizmos.line(foot, foot.add(0, 160, 0), Ui.alpha(p.color(), 0xA0), 3);
+        if (away < 48) Gizmos.cuboid(new AABB(p.x() + 0.1, p.y() + 0.01, p.z() + 0.1, p.x() + 0.9, p.y() + 0.06, p.z() + 0.9), GizmoStyle.strokeAndFill(Ui.alpha(p.color(), 0xFF), 2, Ui.alpha(p.color(), 0x40)));
     }
 
     private static void show(Settings s, GizmoProperties g) {

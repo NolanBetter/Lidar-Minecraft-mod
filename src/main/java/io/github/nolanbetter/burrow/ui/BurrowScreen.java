@@ -39,7 +39,7 @@ import net.minecraft.world.level.block.Blocks;
 /** The menu: what to do on top of the side bar, how to do it below. */
 public final class BurrowScreen extends Screen {
     private static final int SIDE = 96, HEAD = 34, FOOT = 32, PAD = 10;
-    private static final List<String> TASKS = List.of("Mine", "Go to", "Build");
+    private static final List<String> TASKS = List.of("Mine", "Go to", "Build", "Map", "Waypoints");
 
     // Remembered between openings.
     private static String page = "Mine";
@@ -47,7 +47,7 @@ public final class BurrowScreen extends Screen {
     private static int buildW = 7, buildH = 5, buildL = 7, lift;
     private static Block material = Blocks.COBBLESTONE;
 
-    /** Where to go back to, such as Mod Menu's list. Null when opened with the key while playing. */
+    /** Where to go back to, such as Mod Menu's list or the map. Null when opened with the key while playing. */
     private final Screen parent;
     private final Bot bot = Burrow.bot();
     private final Settings settings = Burrow.settings();
@@ -57,6 +57,8 @@ public final class BurrowScreen extends Screen {
     private int left, top, panelW, panelH, contentH;
     private double scroll, scrollTarget;
     private Control held;
+    /** The waypoint being made or changed, null on every other page. */
+    private Draft draft;
     private String notice = "";
     private int ticks;
 
@@ -66,6 +68,17 @@ public final class BurrowScreen extends Screen {
         super(Component.literal("Burrow"));
         this.parent = parent;
     }
+
+    /** Opens the page to make or change a waypoint, and goes back when that is done. */
+    static BurrowScreen edit(Screen parent, Waypoint p, boolean isNew) {
+        BurrowScreen s = new BurrowScreen(parent);
+        page = "Waypoints";
+        s.draft = s.new Draft(p, isNew);
+        return s;
+    }
+
+    /** The page to open next. */
+    static void show(String next) { page = next; }
 
     /** Opens on a given page: a task or the name of a settings group. */
     public BurrowScreen(String open) {
@@ -89,7 +102,7 @@ public final class BurrowScreen extends Screen {
 
     private static List<String> tasks() { return playing() ? TASKS : List.of(); }
 
-    @Override public boolean isPauseScreen() { return parent != null; }
+    @Override public boolean isPauseScreen() { return parent != null && !(parent instanceof MapScreen); }
 
     @Override public boolean isInGameUi() { return playing(); }
 
@@ -120,6 +133,11 @@ public final class BurrowScreen extends Screen {
     private int viewH() { return panelH - HEAD - FOOT; }
 
     private void open(String p) {
+        if (p.equals("Map")) {
+            minecraft.gui.setScreen(parent instanceof MapScreen ? parent : new MapScreen(this));
+            return;
+        }
+        draft = null;
         page = p;
         scroll = scrollTarget = 0;
         notice = "";
@@ -134,6 +152,7 @@ public final class BurrowScreen extends Screen {
             case "Mine" -> mine();
             case "Go to" -> travel();
             case "Build" -> construct();
+            case "Waypoints" -> draft == null ? places() : draft.build();
             case "PvP" -> pvp();
             case "Updates" -> updates();
             default -> options(settings.groups.get(page), 0);
@@ -186,6 +205,18 @@ public final class BurrowScreen extends Screen {
         for (Control c : controls)
             if (c instanceof Control.Option o && o.setting == setting && c.y >= scroll && c.y + c.h <= scroll + viewH())
                 return new int[]{left + SIDE + PAD + c.x + c.w - 20, top + HEAD + c.y + c.h / 2 - (int) scroll};
+        return null;
+    }
+
+    /** Where to click a button of the page or below it, or null. */
+    public int[] button(String text) {
+        for (Control c : controls) if (c instanceof Control.Button b && b.text().equals(text)) return new int[]{left + SIDE + PAD + c.x + c.w / 2, top + HEAD + c.y + c.h / 2 - (int) scroll};
+        int right = left + panelW - PAD;
+        for (Action a : actions()) {
+            right -= BUTTON_W;
+            if (a.text.equals(text)) return new int[]{right + BUTTON_W / 2, top + panelH - FOOT + 16};
+            right -= 5;
+        }
         return null;
     }
 
@@ -266,22 +297,158 @@ public final class BurrowScreen extends Screen {
             Integer h = number(fy);
             start(new TravelJob(x + (h == null ? " " : " " + h + " ") + z, x, h, z));
         }), inner() - 54, y, 54, 20);
-        y = heading("Saved places here", y + 28);
+        y = heading("Your waypoints here", y + 28);
         for (Waypoint p : bot.waypointsHere()) {
             add(new Control.Row(p.name(), () -> p.x() + " " + p.y() + " " + p.z() + ", "
                     + Math.round(Math.sqrt(minecraft.player.distanceToSqr(p.x() + 0.5, p.y(), p.z() + 0.5))) + " away", "Go",
-                    () -> start(new TravelJob(p.name(), p.x(), p.y(), p.z())), () -> {
-                settings.waypoints.remove(p);
-                build();
-            }), 0, y, inner(), 20);
+                    () -> start(new TravelJob(p.name(), p.x(), p.y(), p.z())), null), 0, y, inner(), 20);
             y += 23;
         }
+        add(new Control.Button(() -> "New or change", false, () -> true, () -> open("Waypoints")), 0, y, inner(), 20);
+        return y + 23;
+    }
+
+    /** All waypoints of this world, those of the current dimension first. */
+    private int places() {
+        int y = 0;
         Control.Field name = add(new Control.Field(font, "Name for this spot, like Home", 24), 0, y, inner() - 58, 20);
         add(new Control.Button(() -> "Save", false, () -> !name.box.getValue().isBlank(), () -> {
             bot.saveWaypoint(name.box.getValue().trim());
             build();
         }), inner() - 54, y, 54, 20);
-        return y + 23;
+        add(new Control.Button(() -> "Type in the coordinates", false, () -> true, () -> {
+            draft = new Draft(spot(minecraft.player.getBlockX(), minecraft.player.getBlockY(), minecraft.player.getBlockZ()), true);
+            scroll = scrollTarget = 0;
+            build();
+        }), 0, y + 23, inner(), 20);
+        y += 50;
+        Map<String, List<Waypoint>> byDimension = new java.util.LinkedHashMap<>();
+        String here = bot.dimension();
+        byDimension.put(here, bot.waypointsHere());
+        for (Waypoint p : bot.waypoints()) if (!p.dimension().equals(here)) byDimension.computeIfAbsent(p.dimension(), k -> new ArrayList<>()).add(p);
+        for (var e : byDimension.entrySet()) {
+            boolean near = e.getKey().equals(here);
+            y = heading(dimensionName(e.getKey()) + (near ? ", where you are" : "") + (e.getValue().isEmpty() ? ": nothing saved yet" : ""), y);
+            for (Waypoint p : e.getValue()) {
+                add(new Control.Place(p, () -> p.x() + " " + p.y() + " " + p.z() + (near ? ", " + Ui.distance(p.distance(minecraft.player.getX(), minecraft.player.getY(), minecraft.player.getZ())) : ""), now -> {
+                    settings.put(p, now);
+                    build();
+                }, near ? () -> start(new TravelJob(p.name(), p.x(), p.y(), p.z())) : null, () -> {
+                    draft = new Draft(p, false);
+                    build();
+                }, () -> {
+                    settings.waypoints.remove(p);
+                    build();
+                }), 0, y, inner(), Control.Place.HEIGHT);
+                y += Control.Place.HEIGHT + 3;
+            }
+            y += 4;
+        }
+        return y;
+    }
+
+    /** A new waypoint without a name yet. */
+    static Waypoint spot(int x, int y, int z) {
+        return new Waypoint("", Burrow.bot().worldId(), Burrow.bot().dimension(), x, y, z, Burrow.settings().nextColor(), true, true);
+    }
+
+    static String dimensionName(String id) {
+        return switch (id) {
+            case "minecraft:overworld" -> "Overworld";
+            case "minecraft:the_nether" -> "Nether";
+            case "minecraft:the_end" -> "The End";
+            default -> id.substring(id.indexOf(':') + 1).replace('_', ' ');
+        };
+    }
+
+    /** The page with everything about one waypoint. */
+    private final class Draft {
+        private final Waypoint old;
+        private final boolean isNew;
+        private String name, x, y, z;
+        private int color;
+        private boolean map, marker, sure;
+        private Control.Field fn, fx, fy, fz;
+
+        Draft(Waypoint old, boolean isNew) {
+            this.old = old;
+            this.isNew = isNew;
+            name = old.name();
+            x = String.valueOf(old.x());
+            y = String.valueOf(old.y());
+            z = String.valueOf(old.z());
+            color = old.color();
+            map = old.map();
+            marker = old.marker();
+        }
+
+        private Control.Field field(String hint, int max, String value, java.util.function.Consumer<String> to, int at, int top, int w) {
+            Control.Field f = add(new Control.Field(font, hint, max), at, top, w, 20);
+            f.box.setValue(value);
+            f.box.setResponder(to);
+            return f;
+        }
+
+        int build() {
+            int at = heading("Name", 0);
+            fn = field("Home", 24, name, s -> name = s, 0, at, inner());
+            setFocused(fn.box); // ready to type
+            at = heading("X, Y and Z", at + 26);
+            int w = (inner() - 78) / 3;
+            fx = field("X", 9, x, s -> x = s, 0, at, w);
+            fy = field("Y", 5, y, s -> y = s, w + 4, at, w);
+            fz = field("Z", 9, z, s -> z = s, (w + 4) * 2, at, w);
+            add(new Control.Button(() -> "Here", false, () -> true, () -> {
+                fx.box.setValue(String.valueOf(minecraft.player.getBlockX()));
+                fy.box.setValue(String.valueOf(minecraft.player.getBlockY()));
+                fz.box.setValue(String.valueOf(minecraft.player.getBlockZ()));
+            }), inner() - 66, at, 66, 20);
+            at += 26;
+            add(new Control.Colors(() -> color, c -> color = c), 0, at, inner(), 20);
+            at += 26;
+            add(new Control.Switch("Show on the map", "You can still find it in the list when this is off.", () -> map, () -> map = !map), 0, at, inner(), 22);
+            add(new Control.Switch("Show in the world", "A sign with the name and distance that you see from anywhere.", () -> marker, () -> marker = !marker), 0, at + 25, inner(), 22);
+            return at + 50;
+        }
+
+        boolean ready() { return !name.isBlank() && number(fx) != null && number(fy) != null && number(fz) != null; }
+
+        void save() {
+            if (!ready()) {
+                notice = name.isBlank() ? "It needs a name" : "Coordinates are whole numbers";
+                return;
+            }
+            settings.put(isNew ? null : old, new Waypoint(name.trim(), old.world(), old.dimension(), number(fx), number(fy), number(fz), color, map, marker));
+            done();
+        }
+
+        /** Only on the second click. */
+        void delete() {
+            if (!sure) {
+                sure = true;
+                return;
+            }
+            settings.waypoints.remove(old);
+            done();
+        }
+
+        /** Back to the map if it was opened from there, otherwise to the list. */
+        void done() {
+            draft = null;
+            notice = "";
+            if (parent instanceof MapScreen) onClose();
+            else BurrowScreen.this.build();
+        }
+    }
+
+    /** Where to click a button of a waypoint in the list, or null. */
+    public int[] find(String waypoint, String button) {
+        for (Control c : controls)
+            if (c instanceof Control.Place p && p.at.name().equals(waypoint) && c.y + c.h <= scroll + viewH()) {
+                int[] at = p.find(button);
+                return at == null ? null : new int[]{left + SIDE + PAD + at[0], top + HEAD + at[1] - (int) scroll};
+            }
+        return null;
     }
 
     private static Integer number(Control.Field f) {
@@ -414,6 +581,7 @@ public final class BurrowScreen extends Screen {
             case "Mine" -> "What to mine";
             case "Go to" -> "Go somewhere";
             case "Build" -> "Build something";
+            case "Waypoints" -> draft == null ? page : draft.isNew ? "New waypoint" : "Change waypoint";
             default -> page;
         };
     }
@@ -422,6 +590,7 @@ public final class BurrowScreen extends Screen {
         return switch (page) {
             case "Mine" -> settings.xray.on() ? "Counts include hidden ores" : "Counts only ores you've seen";
             case "Go to" -> "You're at " + minecraft.player.blockPosition().toShortString();
+            case "Waypoints" -> draft != null && !draft.old.dimension().equals(bot.dimension()) ? dimensionName(draft.old.dimension()) : "You're at " + minecraft.player.blockPosition().toShortString();
             case "Build" -> buildW + " x " + buildH + " x " + buildL;
             default -> "";
         };
@@ -468,18 +637,22 @@ public final class BurrowScreen extends Screen {
 
     private List<Action> actions() {
         List<Action> out = new ArrayList<>();
-        if (bot.job() != null) {
+        if (draft != null) {
+            out.add(new Action("Save", true, draft::save));
+            out.add(new Action("Cancel", false, draft::done));
+            if (!draft.isNew) out.add(new Action(draft.sure ? "Really?" : "Delete", false, draft::delete));
+        } else if (bot.job() != null) {
             out.add(new Action("Stop", false, () -> bot.stop("Stopped")));
             if (bot.paused()) out.add(new Action("Continue", true, () -> {
                 bot.resume();
                 play();
             }));
             else out.add(new Action("Pause", true, () -> bot.pause("Paused")));
-        } else if (parent != null && !TASKS.contains(page)) {
+        } else if (parent != null && (!TASKS.contains(page) || parent instanceof MapScreen)) {
             out.add(new Action("Done", true, this::onClose));
         } else if (page.equals("Build")) {
             out.add(new Action("Place it", true, () -> preview(Blueprint.shape(shape, buildW, buildH, buildL, material))));
-        } else if (!page.equals("Go to") && !page.equals("Updates") && (!settings.ores.isEmpty() || !settings.extraBlocks.isEmpty())) {
+        } else if (!List.of("Go to", "Waypoints", "Updates").contains(page) && (!settings.ores.isEmpty() || !settings.extraBlocks.isEmpty())) {
             out.add(new Action("Start mining", true, () -> start(new MineJob())));
         }
         return out;
@@ -576,6 +749,11 @@ public final class BurrowScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent e) {
+        if (draft != null && (e.key() == InputConstants.KEY_RETURN || e.key() == InputConstants.KEY_ESCAPE)) {
+            if (e.key() == InputConstants.KEY_RETURN) draft.save();
+            else draft.done();
+            return true;
+        }
         if (getFocused() == null && Burrow.menuKey.matches(e)) {
             onClose();
             return true;

@@ -4,9 +4,11 @@ import com.mojang.blaze3d.platform.InputConstants;
 import io.github.nolanbetter.burrow.bot.Bot;
 import io.github.nolanbetter.burrow.bot.MineJob;
 import io.github.nolanbetter.burrow.core.Settings;
+import io.github.nolanbetter.burrow.map.WorldMap;
 import io.github.nolanbetter.burrow.pvp.PvpHelp;
 import io.github.nolanbetter.burrow.ui.BurrowScreen;
 import io.github.nolanbetter.burrow.ui.Hud;
+import io.github.nolanbetter.burrow.ui.MapScreen;
 import io.github.nolanbetter.burrow.ui.Preview;
 import io.github.nolanbetter.burrow.ui.WorldOverlay;
 import java.io.IOException;
@@ -31,7 +33,7 @@ public final class Burrow implements ClientModInitializer {
     private static Bot bot;
     private static Preview preview;
 
-    public static KeyMapping menuKey, toggleKey, stopKey;
+    public static KeyMapping menuKey, mapKey, toggleKey, stopKey;
 
     public static Settings settings() { return SETTINGS; }
 
@@ -58,16 +60,21 @@ public final class Burrow implements ClientModInitializer {
         }
         KeyMapping.Category keys = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("burrow", "keys"));
         menuKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.burrow.menu", InputConstants.KEY_B, keys));
+        mapKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.burrow.map", InputConstants.KEY_U, keys));
         toggleKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.burrow.toggle", InputConstants.KEY_N, keys));
         stopKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.burrow.stop", InputConstants.KEY_J, keys));
 
         PvpHelp.register();
+        WorldMap.register();
 
         ClientLifecycleEvents.CLIENT_STARTED.register(mc -> {
             bot = new Bot(mc, SETTINGS);
             Updater.start(mc);
         });
-        ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> save());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> {
+            save();
+            WorldMap.shutDown();
+        });
         ClientTickEvents.END_CLIENT_TICK.register(Burrow::tick);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("burrow", "status"), Hud::draw);
         LevelExtractionEvents.END_EXTRACTION.register(WorldOverlay::draw);
@@ -79,6 +86,7 @@ public final class Burrow implements ClientModInitializer {
             preview = null;
         } else {
             while (menuKey.consumeClick()) if (mc.gui.screen() == null) mc.gui.setScreen(new BurrowScreen());
+            while (mapKey.consumeClick()) if (mc.gui.screen() == null) mc.gui.setScreen(new MapScreen(null));
             while (toggleKey.consumeClick()) toggle();
             while (stopKey.consumeClick()) {
                 if (preview != null) preview = null;
@@ -86,6 +94,7 @@ public final class Burrow implements ClientModInitializer {
             }
             if (preview != null) preview.tick(mc);
         }
+        WorldMap.tick(mc, bot::mapFolder);
         PvpHelp.tick(mc);
         bot.tick();
     }

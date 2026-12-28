@@ -19,6 +19,9 @@ import io.github.nolanbetter.burrow.core.Ore;
 import io.github.nolanbetter.burrow.core.Pos;
 import io.github.nolanbetter.burrow.core.Settings.Threats;
 import io.github.nolanbetter.burrow.core.Settings;
+import io.github.nolanbetter.burrow.core.Settings.Waypoint;
+import io.github.nolanbetter.burrow.map.WorldMap;
+import io.github.nolanbetter.burrow.ui.MapScreen;
 import io.github.nolanbetter.burrow.core.Shapes;
 import io.github.nolanbetter.burrow.ui.BurrowScreen;
 import io.github.nolanbetter.burrow.ui.Preview;
@@ -97,11 +100,13 @@ public final class InGameTest implements FabricClientGameTest {
         scenes.put("clicks", this::clicks);
         scenes.put("pvp", this::pvp);
         scenes.put("fps", this::fps);
+        scenes.put("waypoints", this::waypoints);
         scenes.put("menu", this::menu);
         scenes.put("leave", this::leave); // last, because it ends the connection
         String seed = System.getenv("BURROW_WILD");
         if (seed != null) {
-            wild(seed);
+            if ("map".equals(System.getenv("BURROW_PLACE"))) map(seed);
+            else wild(seed);
             return;
         }
         String only = System.getenv("BURROW_TESTS");
@@ -634,6 +639,10 @@ public final class InGameTest implements FabricClientGameTest {
 
     private void click(int[] at, int button) {
         check(at != null, "it is not in view");
+        clickAt(new double[]{at[0], at[1]}, button);
+    }
+
+    private void clickAt(double[] at, int button) {
         double scale = game.computeOnClient(mc -> (double) mc.getWindow().getGuiScale());
         game.getInput().setCursorPos(at[0] * scale, at[1] * scale);
         game.waitTick();
@@ -718,6 +727,219 @@ public final class InGameTest implements FabricClientGameTest {
         }
     }
 
+    private Waypoint saved(String name) { return Burrow.settings().waypoints.stream().filter(p -> p.name().equals(name)).findFirst().orElse(null); }
+
+    private void clickMap(int x, int z) { clickAt(game.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).find(x, z)), InputConstants.MOUSE_BUTTON_LEFT); }
+
+    private void clickMap(String button) {
+        int[] at = game.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).find(button));
+        check(at != null, "the map has no button " + button);
+        click(at, InputConstants.MOUSE_BUTTON_LEFT);
+    }
+
+    private void clickPlace(String name, String button) {
+        int[] at = null;
+        for (int i = 0; i < 6 && at == null; i++) {
+            at = game.computeOnClient(mc -> ((BurrowScreen) mc.gui.screen()).find(name, button));
+            if (at == null) game.getInput().scroll(-1);
+            game.waitTicks(at == null ? 6 : 0);
+        }
+        check(at != null, "no " + button + " for " + name);
+        click(at, InputConstants.MOUSE_BUTTON_LEFT);
+    }
+
+    private void clickButton(String text) {
+        int[] at = game.computeOnClient(mc -> ((BurrowScreen) mc.gui.screen()).button(text));
+        check(at != null, "no button " + text);
+        click(at, InputConstants.MOUSE_BUTTON_LEFT);
+    }
+
+    private void type(String text, int delete) {
+        for (int i = 0; i < delete; i++) game.getInput().pressKey(InputConstants.KEY_BACKSPACE);
+        game.getInput().typeChars(text);
+        game.waitTicks(2);
+    }
+
+    private boolean onMap() { return game.computeOnClient(mc -> mc.gui.screen() instanceof MapScreen); }
+
+    /** Everything about waypoints, only with left clicks and the keyboard. */
+    private void waypoints() {
+        Settings all = Burrow.settings();
+        all.waypoints.clear();
+        fill(30, G, 20, 34, G + 8, 24, "red_concrete");
+        fill(-30, G - 1, -30, -10, G - 1, -10, "water");
+        game.waitTicks(80);
+        game.getInput().pressKey(InputConstants.KEY_U);
+        game.waitTicks(10);
+        check(onMap(), "the key did not open the map");
+
+        clickMap(20, 30);
+        game.takeScreenshot("wp-spot");
+        clickMap("Save waypoint");
+        game.waitTicks(5);
+        type("Home", 0);
+        game.takeScreenshot("wp-new");
+        game.getInput().pressKey(InputConstants.KEY_RETURN);
+        game.waitTicks(5);
+        check(onMap(), "saving did not go back to the map");
+        Waypoint home = saved("Home");
+        check(home != null && home.x() == 20 && home.y() == G && home.z() == 30, "saved " + home);
+        check(home.map() && home.marker(), "a new one should be shown everywhere");
+
+        clickMap(20, 30);
+        game.takeScreenshot("wp-card");
+        clickMap("Edit");
+        game.waitTicks(3);
+        type("Base", 4);
+        clickButton("Here");
+        clickButton("Save");
+        game.waitTicks(3);
+        check(saved("Home") == null && saved("Base") != null && saved("Base").x() == 0, "changed to " + all.waypoints);
+        check(all.waypoints.size() == 1, "changing it made another one");
+
+        clickMap(0, 0);
+        clickMap("Hide");
+        check(!saved("Base").map() && saved("Base").marker(), "Hide should only hide it on the map");
+        clickMap("Waypoints");
+        game.waitTicks(3);
+        clickButton("Type in the coordinates");
+        game.waitTicks(3);
+        type("Tower", 0);
+        for (String v : List.of("32", String.valueOf(G + 9), "22")) {
+            game.getInput().pressKey(InputConstants.KEY_TAB);
+            game.waitTick();
+            type(v, 6);
+        }
+        clickButton("Save");
+        game.waitTicks(3);
+        check(onMap(), "saving did not go back to the map");
+        check(saved("Tower") != null && saved("Tower").x() == 32 && saved("Tower").y() == G + 9 && saved("Tower").z() == 22, "typed in " + all.waypoints);
+
+        // One from before 1.3, and one in another dimension.
+        String level = game.computeOnClient(mc -> mc.getSingleplayerServer() == null ? "" : mc.getSingleplayerServer().getWorldData().getLevelName());
+        String old = level.isEmpty() ? Burrow.bot().worldId() : "world:" + level;
+        all.waypoints.add(new Waypoint("Old mine", old, "minecraft:overworld", 18, G, 0));
+        all.waypoints.add(new Waypoint("Fortress", Burrow.bot().worldId(), "minecraft:the_nether", 120, 64, -80));
+        all.waypoints.add(new Waypoint("Elsewhere", "server:example", "minecraft:overworld", 1, 64, 1));
+        clickMap("Waypoints");
+        game.waitTicks(10);
+        game.takeScreenshot("wp-list");
+        check(game.computeOnClient(mc -> Burrow.bot().waypoints().size()) == 4, "the list shows the wrong ones");
+        clickPlace("Base", "Map");
+        check(saved("Base").map(), "Map did not show it again");
+        clickPlace("Base", "World");
+        check(!saved("Base").marker(), "World did not switch the marker off");
+        clickPlace("Old mine", "x");
+        check(saved("Old mine") != null, "one click already deleted it");
+        clickPlace("Old mine", "x");
+        check(saved("Old mine") == null, "it was not deleted");
+        game.getInput().pressKey(InputConstants.KEY_ESCAPE);
+        game.waitTicks(10);
+        check(onMap(), "Escape did not go back to the map");
+        game.getInput().setCursorPos(700, 200);
+        game.waitTicks(3);
+        game.takeScreenshot("wp-map");
+        Settings disk = new Settings();
+        try {
+            disk.load(FabricLoader.getInstance().getConfigDir().resolve("burrow.json"));
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+        check(disk.waypoints.equals(all.waypoints), "the file has " + disk.waypoints);
+
+        // Dragging moves the map and doesn't pick anything, scrolling zooms.
+        double[] was = game.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).find(0, 0));
+        game.getInput().holdMouse(InputConstants.MOUSE_BUTTON_LEFT);
+        game.getInput().moveCursor(-90, 60);
+        game.waitTicks(2);
+        game.getInput().releaseMouse(InputConstants.MOUSE_BUTTON_LEFT);
+        game.waitTicks(4);
+        double[] now = game.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).find(0, 0));
+        check(Math.abs(now[0] - was[0] + 30) <= 2 && Math.abs(now[1] - was[1] - 20) <= 2, "dragged from " + was[0] + " " + was[1] + " to " + now[0] + " " + now[1]);
+        check(game.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).find("Go")) == null, "dragging picked a spot");
+        game.getInput().scroll(4);
+        game.waitTicks(20);
+        game.takeScreenshot("wp-close");
+        clickMap("Find me");
+        game.waitTicks(20);
+
+        clickMap(8, 0);
+        clickMap("Go");
+        check(game.computeOnClient(mc -> mc.gui.screen() == null && Burrow.bot().job() instanceof TravelJob), "Go did not start");
+        until(600);
+        check(at(8, G, 0, 1.5), "did not arrive: " + where());
+
+        // Signs in the world: Tower is marked, Base isn't.
+        game.runOnClient(mc -> mc.player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, new Vec3(32.5, G + 9, 22.5)));
+        game.waitTicks(5);
+        game.takeScreenshot("wp-world");
+        all.markers.set(false);
+        game.waitTicks(3);
+        game.takeScreenshot("wp-world-off");
+        all.waypoints.clear();
+        lowest = 20;
+    }
+
+    /** The map of a normal world: near, far, in the Nether, and after coming back. */
+    private void map(String seed) {
+        net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave save;
+        try (TestSingleplayerContext w = game.worldBuilder().setUseConsistentSettings(false).adjustSettings(ui -> {
+            ui.setSeed(seed);
+            ui.setAllowCommands(true);
+        }).create()) {
+            save = w.getWorldSave();
+            server = w.getServer();
+            command("gamemode spectator @a");
+            command("time set 1000");
+            BlockPos from = game.computeOnClient(mc -> mc.player.blockPosition());
+            for (int i = 0; i < 4; i++) {
+                command("tp @a " + (from.getX() + i * 110) + " 130 " + (from.getZ() + i % 2 * 120));
+                w.getConnection().waitForChunksRender();
+                game.waitTicks(20);
+            }
+            game.runOnClient(mc -> Burrow.settings().waypoints.addAll(List.of(
+                    new Waypoint("Home", Burrow.bot().worldId(), "minecraft:overworld", from.getX(), 80, from.getZ(), Settings.COLORS[0], true, true),
+                    new Waypoint("Village", Burrow.bot().worldId(), "minecraft:overworld", from.getX() + 230, 70, from.getZ() + 60, Settings.COLORS[4], true, true),
+                    new Waypoint("Cave", Burrow.bot().worldId(), "minecraft:overworld", from.getX() + 330, 20, from.getZ() + 150, Settings.COLORS[6], true, true))));
+            game.runOnClient(mc -> mc.player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, new Vec3(from.getX(), 60, from.getZ())));
+            game.waitTicks(5);
+            game.takeScreenshot("map-world");
+            game.getInput().pressKey(InputConstants.KEY_U);
+            game.waitTicks(20);
+            game.takeScreenshot("map-near");
+            for (int i = 0; i < 3; i++) game.getInput().scroll(-2);
+            game.waitTicks(30);
+            game.takeScreenshot("map-far");
+            for (int i = 0; i < 6; i++) game.getInput().scroll(2);
+            game.waitTicks(30);
+            game.takeScreenshot("map-close");
+            for (int i = 0; i < 3; i++) game.getInput().scroll(-2);
+            game.setScreen(() -> null);
+            command("execute in minecraft:the_nether run tp @a 0 90 0");
+            game.waitTicks(20);
+            w.getConnection().waitForChunksRender();
+            game.waitTicks(40);
+            game.getInput().pressKey(InputConstants.KEY_U);
+            game.waitTicks(20);
+            game.takeScreenshot("map-nether");
+            game.setScreen(() -> null);
+            command("execute in minecraft:overworld run tp @a " + (from.getX() + 330) + " 130 " + from.getZ());
+            game.waitTicks(40);
+        }
+        try (TestSingleplayerContext w = save.open()) {
+            game.waitTicks(40);
+            game.getInput().pressKey(InputConstants.KEY_U);
+            game.waitTicks(20);
+            game.takeScreenshot("map-again");
+            int seen = game.computeOnClient(mc -> {
+                int n = 0;
+                for (int x = 0; x < 500; x += 4) for (int z = -100; z < 220; z += 4) if (WorldMap.current().height(mc.player.getBlockX() - 330 + x, mc.player.getBlockZ() + z) != null) n++;
+                return n;
+            });
+            System.out.println("SCENE map " + (seen > 3000 ? "ok" : "FAILED") + ", " + seen + " of 10000 looked at are known after coming back");
+        }
+    }
+
     /** Puts the counter in every spot by clicking, once alone and once with everything else that can be in the way. */
     private void fps() {
         Settings all = Burrow.settings();
@@ -761,7 +983,7 @@ public final class InGameTest implements FabricClientGameTest {
         give("oak_planks", 64);
         give("stone_bricks", 40);
         game.waitTicks(40);
-        for (String page : List.of("Mine", "Go to", "Build", "Mining", "Movement", "Safety", "Mobs", "Food & tools", "Building", "PvP", "Display", "Updates")) {
+        for (String page : List.of("Mine", "Go to", "Build", "Waypoints", "Mining", "Movement", "Safety", "Mobs", "Food & tools", "Building", "PvP", "Display", "Updates")) {
             game.setScreen(() -> new BurrowScreen(page));
             game.runOnClient(mc -> mc.gui.toastManager().clear());
             game.waitTicks(12);

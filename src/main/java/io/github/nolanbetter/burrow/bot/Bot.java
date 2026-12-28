@@ -1,5 +1,8 @@
 package io.github.nolanbetter.burrow.bot;
 
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.client.multiplayer.ServerData;
 import io.github.nolanbetter.burrow.core.PathConfig;
 import io.github.nolanbetter.burrow.core.Path;
 import io.github.nolanbetter.burrow.core.Pos;
@@ -242,24 +245,50 @@ public final class Bot {
 
     // ---- waypoints ----
 
-    /** Tells worlds and servers apart so waypoints from one don't show up in another. */
+    /** Tells worlds and servers apart so that waypoints and maps from one don't show up in another. */
     public String worldId() {
+        if (mc.getSingleplayerServer() != null)
+            return "save:" + mc.getSingleplayerServer().getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize().getFileName();
+        ServerData s = mc.getCurrentServer();
+        if (s == null) return "unknown";
+        // The address of a friend's world is a different one each time they open it.
+        return s.isLan() ? "lan:" + s.name : s.isRealm() ? "realm:" + s.name : "server:" + s.ip;
+    }
+
+    /** What waypoints were saved under before 1.3. */
+    private String oldWorldId() {
         if (mc.getSingleplayerServer() != null) return "world:" + mc.getSingleplayerServer().getWorldData().getLevelName();
         return mc.getCurrentServer() == null ? "unknown" : "server:" + mc.getCurrentServer().ip;
     }
 
     public String dimension() { return mc.level.dimension().identifier().toString(); }
 
-    public List<Waypoint> waypointsHere() {
-        String w = worldId(), d = dimension();
-        return settings.waypoints.stream().filter(p -> p.world().equals(w) && p.dimension().equals(d)).toList();
+    /** Those of this world, in all dimensions. */
+    public List<Waypoint> waypoints() {
+        String now = worldId(), old = oldWorldId();
+        return settings.waypoints.stream().filter(p -> p.world().equals(now) || p.world().equals(old)).toList();
     }
 
+    public List<Waypoint> waypointsHere() {
+        String d = dimension();
+        return waypoints().stream().filter(p -> p.dimension().equals(d)).toList();
+    }
+
+    /** Saves where you stand. A place that already has this name moves here. */
     public void saveWaypoint(String name) {
         BlockPos p = mc.player.blockPosition();
-        String w = worldId(), d = dimension();
-        settings.waypoints.removeIf(o -> o.world().equals(w) && o.dimension().equals(d) && o.name().equalsIgnoreCase(name));
-        settings.waypoints.add(new Waypoint(name, w, d, p.getX(), Mth.floor(mc.player.getY() + 0.2), p.getZ()));
+        Waypoint old = waypointsHere().stream().filter(o -> o.name().equalsIgnoreCase(name)).findFirst().orElse(null);
+        settings.put(old, new Waypoint(name, worldId(), dimension(), p.getX(), Mth.floor(mc.player.getY() + 0.2), p.getZ(),
+                old == null ? settings.nextColor() : old.color(), old == null || old.map(), old == null || old.marker()));
         say("Saved " + name);
+    }
+
+    /** Where the map of this world and dimension is kept. */
+    public java.nio.file.Path mapFolder() {
+        String w = worldId();
+        String name = w.replaceAll("[^A-Za-z0-9 _-]+", "_");
+        return FabricLoader.getInstance().getGameDir().resolve("burrow-map")
+                .resolve(name.substring(0, Math.min(40, name.length())).trim() + "-" + Integer.toHexString(w.hashCode()))
+                .resolve(dimension().replaceAll("[^a-z0-9_-]+", "_"));
     }
 }
